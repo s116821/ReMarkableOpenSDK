@@ -40,6 +40,24 @@ fails and any component that worked unchanged. Include the tablet orientation
 when comparing gestures across this update. reMarkable describes a change to
 automatic rotation in its [3.29 release notes](https://support.remarkable.com/articles/Knowledge/Software-Release-3-29).
 
+### Saved page state and live selection
+
+On November 30, 2026, a read-only check on RM2 firmware `3.29.2.1` found
+that a previously recorded two-page notebook retained both page IDs in
+the same order. Its saved `cPages.lastOpened.value` pointed to page one.
+Two reads of the stock UI's `LastOpen` setting returned an empty value.
+Neither read had an independent screen observation. The saved data
+confirms retention for this notebook. Live document and page selection
+remain unverified.
+
+For the next comparison, confirm that stock Xochitl is showing **My files**.
+Open the same notebook and visually confirm the starting page. Turn to the
+other page once and confirm it is visible. Then return to **My files**.
+At each of the four screen states, sample `LastOpen` and the saved
+`cPages.lastOpened.value` while the screen is stable. Record which field
+changes, if any, coincide with opening the notebook, turning the page,
+and returning to **My files**.
+
 ## Source provenance
 
 The native profile, selected-Reader join, insertion predicate, conditional hook
