@@ -55,9 +55,9 @@ IDs stayed in their original order.
 | **My files** after closing the notebook | Empty | Page 2 ID |
 
 The page pointer followed the observed turn and persisted after closing. A
-saved page ID by itself can therefore refer to a closed notebook. Two earlier
-reads had found an empty `LastOpen` and a saved page 1 without a screen
-observation. Use the three confirmed screens above when comparing behavior.
+saved page ID by itself can therefore refer to a closed notebook. Earlier
+checks found an empty `LastOpen` on two reads and, separately, a saved page 1
+in this notebook. The screen state was unknown during those earlier checks.
 
 For the next comparison, confirm that stock Xochitl is showing **My files**.
 Open the same notebook and visually confirm the starting page. Turn to the
