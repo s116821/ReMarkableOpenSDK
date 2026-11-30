@@ -25,9 +25,9 @@ process.
 The stock `xochitl.service` unit and its `xochitl-service-override.conf` drop-in
 both matched the previous policy byte for byte. The signed Buddy preview
 `0.79.0_pre10-r0` requires `3.28.0.172`, so installation stopped before transfer.
-Current-page identification, capture, adjacent-page insertion and answer display
-on `3.29.2.1` still need hardware validation. These build differences alone
-cannot establish which SDK code needs changing.
+The stock document and page settings were checked on `3.29.2.1` as described
+below. SDK selection at the moment of a Buddy request, source capture,
+adjacent-page insertion and answer display still need hardware validation.
 
 For the next firmware comparison, record the exact device model, OS and kernel
 release, the running stock executable, its loaded Qt Core and libc, and the active
@@ -42,13 +42,22 @@ automatic rotation in its [3.29 release notes](https://support.remarkable.com/ar
 
 ### Saved page state and live selection
 
-On November 30, 2026, a read-only check on RM2 firmware `3.29.2.1` found
-that a previously recorded two-page notebook retained both page IDs in
-the same order. Its saved `cPages.lastOpened.value` pointed to page one.
-Two reads of the stock UI's `LastOpen` setting returned an empty value.
-Neither read had an independent screen observation. The saved data
-confirms retention for this notebook. Live document and page selection
-remain unverified.
+On November 30, 2026, a person confirmed three successive screens on an RM2
+running `3.29.2.1`. After each confirmation, a read-only observer sampled the
+stock UI's `LastOpen` setting and the same test notebook's saved
+`cPages.lastOpened.value`. All three samples came from one boot. The two page
+IDs stayed in their original order.
+
+| Visible screen | `LastOpen` | `cPages.lastOpened.value` |
+| --- | --- | --- |
+| Notebook open on page 1 | Test notebook ID | Page 1 ID |
+| Page 2 after one forward turn | Same notebook ID | Page 2 ID |
+| **My files** after closing the notebook | Empty | Page 2 ID |
+
+The page pointer followed the observed turn and persisted after closing. A
+saved page ID by itself can therefore refer to a closed notebook. Earlier
+checks found an empty `LastOpen` on two reads and, separately, a saved page 1
+in this notebook. The screen state was unknown during those earlier checks.
 
 For the next comparison, confirm that stock Xochitl is showing **My files**.
 Open the same notebook and visually confirm the starting page. Turn to the
