@@ -14,12 +14,28 @@ runtime framework, device action or mock producer is introduced.
 | Logical gesture | LogicalDirection and existing gesture-planner interface | Delivered planner explicitly returns RM1 UnimplementedPair | Qualify one RM1 model/orientation mapping and dispatch/release path; unknown pairs remain unsupported without RM2 fallback |
 | Resident transport | Revision4 frames, authenticated retained-directory peer, boot/process/nonces, absolute deadlines and journal-before-dispatch | Source contracts transfer; no RM1 endpoint is qualified | Mismatched/stale peer/profile/admission refuses before work; connection loss after effects preserves uncertainty, never replay |
 | Native current page/order | Reader join/full-order observation algorithm and fixture patterns from returned research | No qualified RM1 source/target/order producer | Validate own original Reader/document/controller, selected page and unchanged full order; unknown/stale join refuses before input |
-| Historical capture | Identity-bracketed native capture and strict owned PNG correspondence | Old RM1 framebuffer mxc_epdc_fb/16bpp; allocation1408x3840 only | RM1 window/page geometry,DPR, retained objects and source-to-pixels evidence remain absent; never treat allocation as screen geometry |
+| Historical capture | Identity-bracketed native capture and strict owned PNG correspondence | [Physical RM1 framebuffer read](#physical-rm1-display-read) at 1404 × 1872 | A known page must still be matched to the captured pixels and orientation. The notebook window, device-pixel ratio and source identity remain unverified. |
 | Completion/settling | Request/result correspondence and separate target reacquisition pattern | No qualified RM1 post-transition or settling evidence | Intended target/order plus required settled render must be established independently; historical pixels alone cannot authorize writes |
 | Native selection | SelectAdjacent wire semantics and candidate implementation references | Installed RM2 insertion variant leaves native Select disabled; no RM1 route enabled | No dispatch merely because a frame can be encoded; do not substitute direct opening for logical gestures |
 | Physical lifetime | Existing resident owner retirement/quarantine and independent supervisor recovery approach | RM1 native object/control/Task lifetime and service recovery unqualified | Timeout/logical retirement is not physical callback completion; unknown owners/effects remain quarantined without write/retry |
 | Capacity/install | Existing non-root staging and ownership principles | Historical root12,284,928 free reserved bytes/zero ordinary available; home6,661,337,088 available | Refresh capacity before artifact planning; no root install, cleanup or native artifact is part of this source pass |
 | Result advertisement | Unsupported defaults and explicit historical/synthetic facts | Baseline always native_operations=unsupported/source_authority=false | A successful collector, architecture build or RM2 result cannot advertise RM1 capture/navigation/creation support |
+
+## Physical RM1 display read
+
+On December 3, 2026, one reMarkable 1.0 running 3.28.0.172 reported a visible
+frame of 1404 × 1872 pixels at offset (0, 0). Its `mxc_epdc_fb` driver reported a
+1408 × 3840 virtual allocation, a 2816-byte row stride and 16-bit little-endian
+RGB565 pixels. A decoder must skip the final eight padding bytes in each row
+and stop after the visible height. Read the current geometry and offsets again
+for each capture. [Linux framebuffer API](https://docs.kernel.org/fb/api.html)
+
+A read of the standard framebuffer device returned all 5,271,552 bytes for
+those rows. The display settings matched before and after the read. After row
+padding was removed, the image contained 84 distinct RGB values and survived a
+lossless PNG round trip in memory. The next hardware check needs a known
+notebook page and a visible landmark to establish page identity and physical
+orientation on the first page and after one turn.
 
 ## Observation-only source preparation checkpoint
 
