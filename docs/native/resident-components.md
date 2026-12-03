@@ -79,6 +79,14 @@ At each of the four screen states, sample `LastOpen` and the saved
 changes, if any, coincide with opening the notebook, turning the page,
 and returning to **My files**.
 
+The existing [Buddy saved-page renderer](https://github.com/s116821/ReMarkableBuddies/blob/dc1d02883cc4138dfce052a61058a1ba1b0320dc/src/retrieval/notebook/saved_render.rs)
+also read a one-page handwritten notebook from this RM2 on December 3. Its
+saved scene matched the November 25 digest. The 1404 × 1872 render contained
+all 28 strokes, and visual inspection confirmed the circled expression, the
+separate question and the arrow connecting them. For future firmware updates,
+reuse the renderer to check saved ink independently of the gesture-time screen
+capture. The latter still needs verification on `3.29.2.1`.
+
 ## Source provenance
 
 The native profile, selected-Reader join, insertion predicate, conditional hook
