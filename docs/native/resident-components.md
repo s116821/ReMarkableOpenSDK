@@ -40,6 +40,18 @@ fails and any component that worked unchanged. Include the tablet orientation
 when comparing gestures across this update. reMarkable describes a change to
 automatic rotation in its [3.29 release notes](https://support.remarkable.com/articles/Knowledge/Software-Release-3-29).
 
+### Standard framebuffer on 3.29.2.1
+
+On December 3, 2026, a read of the stock RM2 found `/dev/fb0` and its
+`/sys/class/graphics/fb0` entry. The driver was `mxsfb`. `fbset -s` reported
+a 260 × 1408 mode, a 260 × 23936 virtual buffer and 32 bits per pixel. The
+check read mode information only. Mapping these values to the visible notebook
+page still requires a verified capture on this RM2.
+
+For comparison, a physical RM1 on 3.28.0.172 returned a 1404 × 1872 frame
+with a 2816-byte row stride and RGB565 pixels. These samples cover two
+different tablet models. [RM1 display measurement](https://github.com/s116821/ReMarkableOpenSDK/blob/0e2b41de22302caa11e3ecd7dde6af5eae59793a/openspec/changes/qualify-rm1-logical-navigation/profile-evidence-matrix.md#physical-rm1-display-read)
+
 ### Saved page state and live selection
 
 On November 30, 2026, a person confirmed three successive screens on an RM2
