@@ -14,4 +14,4 @@
 
 - [x] Add a supervised Linux framebuffer read and host controls for layout, panning, padding and truncation.
 - [x] Cross-compile the capture helper with the matching RM1 SDK.
-- [ ] Verify the reviewed helper on the backed-up fixture and record independent landmarks and orientation. Keep native target and settled-render acceptance separate.
+- [x] Verify the reviewed helper on the backed-up fixture and record independent landmarks and orientation. The [physical trial on firmware 3.29.1.0](../../../docs/rm1-framebuffer-capture.md#physical-result-on-firmware-32910) covers manual page turns. Native target and settled-render acceptance remain open.

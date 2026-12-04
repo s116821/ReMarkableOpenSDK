@@ -23,3 +23,20 @@ This captures framebuffer memory. Record the independently observed page
 landmark, physical orientation and page order as separate evidence. Matching
 before/after geometry does not establish an atomic image or a settled e-paper
 panel. The image supplies no native page identity or permission to issue input.
+
+## Physical result on firmware 3.29.1.0
+
+On December 4, 2026, the [v0.7.0 helper](https://github.com/s116821/ReMarkableOpenSDK/blob/v0.7.0/scripts/rm1_framebuffer_capture.c)
+captured a two-page PDF in the stock reader on an RM1. The operator reported
+the shape and corner on the tablet before each capture.
+
+| Manual action | Shape seen on the tablet and in the captured image | Captured page counter |
+| --- | --- | --- |
+| Open page 1 | Circle at upper left | 1 / 2 |
+| Turn forward once | Square at lower right | 2 / 2 |
+| Turn back once | Circle at upper left | 1 / 2 |
+
+All three captures decoded as upright 1404 × 1872 portrait images. The first
+and last had identical RGB pixels across the entire frame. Each capture began
+after the operator saw the page. SDK-issued navigation, native page identity
+and panel refresh timing still need separate verification.
