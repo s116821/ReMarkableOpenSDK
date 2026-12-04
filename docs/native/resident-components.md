@@ -40,6 +40,16 @@ fails and any component that worked unchanged. Include the tablet orientation
 when comparing gestures across this update. reMarkable describes a change to
 automatic rotation in its [3.29 release notes](https://support.remarkable.com/articles/Knowledge/Software-Release-3-29).
 
+### Touchscreen on 3.29.2.1
+
+On December 4, 2026, the stock RM2 identified `/dev/input/event2` as
+`pt_mt`. It was the only input device advertising both multitouch position
+axes (`ABS_MT_POSITION_X` and `ABS_MT_POSITION_Y`). It also advertised
+direct input, multitouch slots and contact tracking IDs. This matches the
+[device Buddy opens for gestures](https://github.com/s116821/ReMarkableBuddies/blob/8651afb3e11bab6d515f1b3b7c08d9497350d785/src/device/input_observer.rs#L234)
+on this boot. The coordinate limits and the response to a physical lower-right
+hold still need verification.
+
 ### Standard framebuffer on 3.29.2.1
 
 On December 3, 2026, a read of the stock RM2 found `/dev/fb0` and its
