@@ -198,3 +198,18 @@ names in a distinct no-provider domain and SHALL refuse every nonzero live slot.
 - **WHEN** a PLT file initializer exists or current slots are zero
 - **THEN** the file initializer is not live zero evidence, and current zero is
   not retroactive constructor-safety proof or native qualification
+
+### Requirement: Passive RM1 framebuffer capture for physical qualification
+
+A supervised display read SHALL use the RM1 framebuffer read-only. It SHALL
+require valid and matching layouts before and after acquisition, complete
+visible rows, and framebuffer pixel order. Captured pixels SHALL NOT establish
+page identity, display settlement, source authority or supported capabilities.
+
+#### Scenario: Padded and offset visible frame
+- **WHEN** the RM1 reports the observed visible RGB565 geometry in a larger allocation
+- **THEN** the capture uses only the visible rectangle, skipping row padding and rows outside the rectangle.
+
+#### Scenario: Changed or incomplete framebuffer
+- **WHEN** the framebuffer layout changes across the read, its storage does not hold the reported visible rectangle, or any visible row is incomplete
+- **THEN** the helper refuses without writing an image to stdout.

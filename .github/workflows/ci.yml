@@ -208,12 +208,15 @@ jobs:
         env:
           ELIGIBILITY_ONLY: "true"
           RELEASE_SOURCE: ${{ github.sha }}
-      - name: Host strict build and sanitizer-backed metadata fixtures
+      - name: Host strict build and sanitizer-backed RM1 fixtures
         run: |
           set -e
           cc -std=c11 -Wall -Wextra -Werror -pedantic scripts/rm1_input_geometry.c -o "$RUNNER_TEMP/rm1-probe"
           cc -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined scripts/rm1_input_geometry_test.c -o "$RUNNER_TEMP/rm1-fixtures"
           "$RUNNER_TEMP/rm1-fixtures"
+          cc -std=c11 -Wall -Wextra -Werror -pedantic scripts/rm1_framebuffer_capture.c -o "$RUNNER_TEMP/rm1-framebuffer"
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined scripts/rm1_framebuffer_capture_test.c -o "$RUNNER_TEMP/rm1-framebuffer-fixtures"
+          "$RUNNER_TEMP/rm1-framebuffer-fixtures"
           set +e
           "$RUNNER_TEMP/rm1-probe" --invalid > "$RUNNER_TEMP/refusal"
           status=$?

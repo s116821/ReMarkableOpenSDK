@@ -73,3 +73,9 @@ increment does not archive or claim completion of the unfinished qualification.
   passed. The reviewed source tree is unchanged by final ancestry reconciliation.
 
 All nine native gates remain open; no full qualification sync/archive is selected.
+
+## Passive display capture for the fixture trial
+
+- [x] Add a supervised Linux framebuffer read and host controls for layout, panning, padding and truncation.
+- [x] Cross-compile the capture helper with the matching RM1 SDK.
+- [ ] Verify the reviewed helper on the backed-up fixture and record independent landmarks and orientation. Keep native target and settled-render acceptance separate.
