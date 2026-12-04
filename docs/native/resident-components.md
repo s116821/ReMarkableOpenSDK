@@ -52,10 +52,10 @@ For comparison, a physical RM1 on 3.28.0.172 returned a 1404 × 1872 frame
 with a 2816-byte row stride and RGB565 pixels. These samples cover two
 different tablet models. [RM1 display measurement](https://github.com/s116821/ReMarkableOpenSDK/blob/0e2b41de22302caa11e3ecd7dde6af5eae59793a/openspec/changes/qualify-rm1-logical-navigation/profile-evidence-matrix.md#physical-rm1-display-read)
 
-The same RM2 was checked for standard Linux interfaces that could supply a live
-notebook image or expose its page controls. On this build, the active Unix sockets
-and standard socket paths showed no Wayland display, X11 display or user D-Bus
-session. The desktop portal service descriptor and DRM display or writeback
+The RM2 running 3.29.2.1 was also checked for standard Linux interfaces that
+could supply a live notebook image or expose its page controls. No standard
+Wayland, X11 or user-session D-Bus socket names matched in `/proc/net/unix` or
+at the paths checked. The desktop portal service descriptor and DRM display or writeback
 connectors were also absent from the locations checked. The system D-Bus
 responded, but neither the accessibility bus nor the AT-SPI registry was running
 or activatable there.
