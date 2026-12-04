@@ -9,3 +9,9 @@
 - [ ] Review exact source/artifact/operator and recovery before any separately announced idle RM1 trial.
 - [ ] Qualify intended native target/order and fresh settled pixels, distinguishing emulator/synthetic evidence from real-device proof.
 - [ ] Obtain final independent review and required CI, sync canonical specifications and archive only completed scope.
+
+## Passive display capture for the fixture trial
+
+- [x] Add a supervised Linux framebuffer read and host controls for layout, panning, padding and truncation.
+- [x] Cross-compile the capture helper with the matching RM1 SDK.
+- [ ] Verify the reviewed helper on the backed-up fixture and record independent landmarks and orientation. Keep native target and settled-render acceptance separate.

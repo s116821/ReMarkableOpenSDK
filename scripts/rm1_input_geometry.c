@@ -1,6 +1,7 @@
 /* Metadata only: no event read, grab, injection, native operation or version. */
 #define _GNU_SOURCE
 #include "rm1_input_geometry.h"
+#include "rm1_model.h"
 #include <fcntl.h>
 #include <stdio.h>
 #include <sys/ioctl.h>
@@ -8,15 +9,6 @@
 #include <sys/sysmacros.h>
 #include <unistd.h>
 
-static int model(void) {
-    char value[32] = {0};
-    int fd = open("/sys/devices/soc0/machine", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0) return 0;
-    ssize_t n = read(fd, value, sizeof(value));
-    close(fd);
-    return n == (ssize_t)(sizeof("reMarkable 1.0\n") - 1) &&
-        memcmp(value, "reMarkable 1.0\n", sizeof("reMarkable 1.0\n") - 1) == 0;
-}
 static int snapshot(int fd, struct rm1_snapshot *s) {
     memset(s, 0, sizeof(*s));
     if (ioctl(fd, EVIOCGNAME(sizeof(s->name)), s->name) < 0 ||
@@ -32,7 +24,7 @@ static int snapshot(int fd, struct rm1_snapshot *s) {
 int main(int argc, char **argv) {
     (void)argv;
     alarm(3); /* Default termination; no hard bound on kernel-side ioctl waits. */
-    if (argc != 1 || !model()) return 1;
+    if (argc != 1 || !rm1_model()) return 1;
     int fd = open("/dev/input/event2", O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return 1;
     struct stat before, after;
@@ -41,7 +33,7 @@ int main(int argc, char **argv) {
         major(before.st_rdev) == 13 && minor(before.st_rdev) == 66 &&
         snapshot(fd, &a) && snapshot(fd, &b) && fstat(fd, &after) == 0 &&
         before.st_ino == after.st_ino && before.st_rdev == after.st_rdev &&
-        rm1_same(&a, &b) && model();
+        rm1_same(&a, &b) && rm1_model();
     close(fd);
     if (!valid) return 1;
     char output[2048];
