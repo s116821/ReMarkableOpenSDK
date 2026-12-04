@@ -29,6 +29,17 @@ The stock document and page settings were checked on `3.29.2.1` as described
 below. SDK selection at the moment of a Buddy request, source capture,
 adjacent-page insertion and answer display still need hardware validation.
 
+The six ARM Linux libraries in Buddy’s 3.28 baseline all changed on 3.29.2.1.
+A December 4 comparison of the tablet’s libraries against Buddy v0.79.5
+found the expected ARM hard-float loader at `/lib/ld-linux-armhf.so.3`,
+all 196 required dynamic symbols and all 21 required symbol-version entries.
+On this firmware, libc supplies the 39 pthread imports and one libdl import.
+For future updates, compare the release’s required imports and versions
+against the installed libraries whenever their hashes change. This check
+covers the Linux dependencies of that binary. The active notebook page and
+adjacent-page operation require a separate test in the stock UI.
+[Buddy v0.79.5 release manifest](https://github.com/s116821/ReMarkableBuddies/releases/download/v0.79.5/provenance.json) · [3.28 runtime baseline](https://github.com/s116821/ReMarkableBuddies/blob/f0b1d5a30d6b3cb92749243385ee35de40720001/cicd/release/rm2-runtime-baseline.json)
+
 On December 4, the tablet's `os-release` reported firmware `IMG_VERSION=3.29.2.1`
 and Codex Linux `VERSION_ID=6.0.113`. On that date the latest published RM2
 toolchain was for image `6.0.112` and firmware `3.29.1.0`.
