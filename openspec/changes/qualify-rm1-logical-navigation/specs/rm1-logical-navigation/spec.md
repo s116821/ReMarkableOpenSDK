@@ -26,3 +26,18 @@ synthetic/emulated results or raw development facts SHALL NOT grant that authori
 #### Scenario: Uncertain completion
 - **WHEN** one gesture lacks qualified target/order or settled-render confirmation
 - **THEN** completion is uncertain or unsupported, with no retry or consumer write.
+
+### Requirement: Passive RM1 framebuffer capture for physical qualification
+
+A supervised display read SHALL use the RM1 framebuffer read-only. It SHALL
+require valid and matching layouts before and after acquisition, complete
+visible rows, and framebuffer pixel order. Captured pixels SHALL NOT establish
+page identity, display settlement, source authority or supported capabilities.
+
+#### Scenario: Padded and offset visible frame
+- **WHEN** the RM1 reports the observed visible RGB565 geometry in a larger allocation
+- **THEN** the capture uses only the visible rectangle, skipping row padding and rows outside the rectangle.
+
+#### Scenario: Changed or incomplete framebuffer
+- **WHEN** the framebuffer layout changes across the read, its storage does not hold the reported visible rectangle, or any visible row is incomplete
+- **THEN** the helper refuses without writing an image to stdout.
