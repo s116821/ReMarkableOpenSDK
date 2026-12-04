@@ -47,8 +47,17 @@ On December 4, 2026, the stock RM2 identified `/dev/input/event2` as
 axes (`ABS_MT_POSITION_X` and `ABS_MT_POSITION_Y`). It also advertised
 direct input, multitouch slots and contact tracking IDs. This matches the
 [device Buddy opens for gestures](https://github.com/s116821/ReMarkableBuddies/blob/8651afb3e11bab6d515f1b3b7c08d9497350d785/src/device/input_observer.rs#L234)
-on this boot. The coordinate limits and the response to a physical lower-right
-hold still need verification.
+on this boot.
+
+The controller reported 1,404 × 1,872 through its read-only `sysinfo` attribute,
+matching Buddy’s gesture scale. The live multitouch device tree reported
+`parade,flags = 0`. With that configuration, reMarkable’s published driver
+uses the controller dimensions without swapping axes or applying the virtual-key
+override. It subtracts one for the inclusive maximum, which gives an expected
+X maximum of 1,403 and Y maximum of 1,871. Direct evdev limits and the
+physical lower-right release remain unverified.
+[Controller report](https://github.com/reMarkable/linux/blob/d54fe67bf86e918468b936f97a2ec39f4f87a3d9/drivers/input/touchscreen/pt_core.c#L12525)
+· [Input axis setup](https://github.com/reMarkable/linux/blob/d54fe67bf86e918468b936f97a2ec39f4f87a3d9/drivers/input/touchscreen/pt_mt_common.c#L793)
 
 ### Standard framebuffer on 3.29.2.1
 
