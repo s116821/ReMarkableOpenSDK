@@ -45,6 +45,24 @@ fails and any component that worked unchanged. Include the tablet orientation
 when comparing gestures across this update. reMarkable describes a change to
 automatic rotation in its [3.29 release notes](https://support.remarkable.com/articles/Knowledge/Software-Release-3-29).
 
+### Installing a compatible preview after an OS update
+
+On the updated RM2, Vellum 0.3.2 still recorded `remarkable-os=3.28.0.172-r0`.
+The installed Buddy preview was pinned to its package checksum and required that
+exact OS package. Vellum blocks a new install while its saved OS differs from
+the running firmware. Even `upgrade --simulate` can rewrite the local OS
+package and repository index. [Vellum install guard](https://github.com/vellum-dev/vellum-cli/blob/cd3bc9978ec2d037bd5671d17e1043d212f15b9f/src/main.rs#L54-L61) · [Upgrade sequence](https://github.com/vellum-dev/vellum-cli/blob/cd3bc9978ec2d037bd5671d17e1043d212f15b9f/src/commands/upgrade.rs#L48-L143)
+
+In an offline ARMv7 rehearsal with a signed sample app, an ordinary upgrade
+kept the old checksum pin and failed even when a compatible successor was
+available. Naming the app, passing its trusted signed APKv3 index for that
+transaction and using `--available` upgraded the app and virtual OS together.
+The device-model package and configured repository list stayed intact. Vellum
+replaced the app's checksum pin with its package name. With only the older app
+available, the solver refused the change. The sample exercised installation of
+a text file. For a real install, review the proposed package changes against
+the tablet's current inventory and use a Buddy build qualified for its firmware.
+
 ### Touchscreen on 3.29.2.1
 
 On December 4, 2026, the stock RM2 identified `/dev/input/event2` as
