@@ -124,7 +124,6 @@ static int capture(uint8_t *rgb) {
 
 int main(int argc, char **argv) {
     (void)argv;
-    alarm(5);
     if (argc != 1 || !rm1_model()) {
         fputs("Expected the reMarkable 1 hardware model\n", stderr);
         return 1;
