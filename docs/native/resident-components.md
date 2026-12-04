@@ -29,9 +29,14 @@ The stock document and page settings were checked on `3.29.2.1` as described
 below. SDK selection at the moment of a Buddy request, source capture,
 adjacent-page insertion and answer display still need hardware validation.
 
-For the next firmware comparison, record the exact device model, OS and kernel
-release, the running stock executable, its loaded Qt Core and libc, and the active
-stock service files. Compare those measurements with the last tested profile.
+On December 4, the tablet's `os-release` reported firmware `IMG_VERSION=3.29.2.1`
+and Codex Linux `VERSION_ID=6.0.113`. On that date the latest published RM2
+toolchain was for image `6.0.112` and firmware `3.29.1.0`.
+[reMarkable SDK downloads](https://developer.remarkable.com/links)
+
+For the next firmware comparison, record both version fields, the device model,
+kernel release, running stock executable, loaded Qt Core and libc, and active
+stock service files. Compare these measurements with the last tested profile.
 Then record the SDK and consumer revisions used for each hardware result. For
 Buddy, start with a one-page notebook and one handwritten question. Observe the
 original page, capture it, open the adjacent page, and verify that the answer is
@@ -58,6 +63,11 @@ X maximum of 1,403 and Y maximum of 1,871. Direct evdev limits and the
 physical lower-right release remain unverified.
 [Controller report](https://github.com/reMarkable/linux/blob/d54fe67bf86e918468b936f97a2ec39f4f87a3d9/drivers/input/touchscreen/pt_core.c#L12525)
 · [Input axis setup](https://github.com/reMarkable/linux/blob/d54fe67bf86e918468b936f97a2ec39f4f87a3d9/drivers/input/touchscreen/pt_mt_common.c#L793)
+
+The udev record for `pt_mt` classified it as a touchscreen. It contained no
+calibration matrix or multitouch X/Y range overrides. The stock UI service and
+its drop-in declared no Qt touch transform or input backend. Which corner the
+running UI assigns to a physical touch still needs an on-screen check.
 
 ### Standard framebuffer on 3.29.2.1
 
