@@ -84,3 +84,9 @@ The temporary tablet directory was removed. This verifies the SDK-planned
 button path and framebuffer evidence on the tested firmware. Native current
 page identity, physical panel settlement and production Reader admission
 remain open.
+
+In a second run on the same firmware, the stock USB endpoint `GET /documents/`
+reported `CurrentPage` as 0, 1 and 0 for the test PDF. Fresh framebuffer
+captures matched pages 1, 2 and 1. The stock `LastOpen` setting named the PDF
+before and after each sample. This verifies a zero-based position for a known
+open document. Identifying which notebook is on screen requires separate evidence.
