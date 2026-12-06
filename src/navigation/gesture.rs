@@ -29,6 +29,43 @@ pub enum UnsupportedGesture {
     UnimplementedPair,
 }
 
+/// The physical side buttons on a portrait reMarkable 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u16)]
+pub enum PageButton {
+    Left = 105,
+    Right = 106,
+}
+
+impl PageButton {
+    pub fn linux_key_code(self) -> u16 {
+        self as u16
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NavigationInputPlan {
+    Touch(GesturePlan),
+    PageButton(PageButton),
+}
+
+/// Select one input action. The caller still owns admission of the exact
+/// input device, live source/adjacency checks, and completion.
+pub fn plan_navigation_input(
+    tablet: TabletModel,
+    orientation: Orientation,
+    direction: LogicalDirection,
+) -> Result<NavigationInputPlan, UnsupportedGesture> {
+    if (tablet, orientation) == (TabletModel::Remarkable1, Orientation::Portrait) {
+        let button = match direction {
+            LogicalDirection::Next => PageButton::Right,
+            LogicalDirection::Previous => PageButton::Left,
+        };
+        return Ok(NavigationInputPlan::PageButton(button));
+    }
+    plan_gesture(tablet, orientation, direction).map(NavigationInputPlan::Touch)
+}
+
 /// Coordinates in Reader's existing 768 by 1024 virtual input space.
 /// This value cannot authorize dispatch or establish page identity/completion.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,6 +126,36 @@ pub fn plan_gesture(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rm1_page_buttons_follow_logical_direction_only_in_portrait() {
+        for (direction, button, linux_code) in [
+            (LogicalDirection::Next, PageButton::Right, 106),
+            (LogicalDirection::Previous, PageButton::Left, 105),
+        ] {
+            assert_eq!(
+                plan_navigation_input(TabletModel::Remarkable1, Orientation::Portrait, direction),
+                Ok(NavigationInputPlan::PageButton(button))
+            );
+            assert_eq!(button.linux_key_code(), linux_code);
+            for orientation in [
+                Orientation::Unknown,
+                Orientation::PortraitInverted,
+                Orientation::LandscapeLeft,
+                Orientation::LandscapeRight,
+            ] {
+                assert!(
+                    plan_navigation_input(TabletModel::Remarkable1, orientation, direction)
+                        .is_err()
+                );
+            }
+            assert_eq!(
+                plan_navigation_input(TabletModel::Remarkable2, Orientation::Portrait, direction),
+                plan_gesture(TabletModel::Remarkable2, Orientation::Portrait, direction)
+                    .map(NavigationInputPlan::Touch)
+            );
+        }
+    }
 
     #[test]
     fn both_directions_preserve_every_existing_reader_step_and_timing() {

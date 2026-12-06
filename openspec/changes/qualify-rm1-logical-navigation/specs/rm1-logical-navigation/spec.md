@@ -41,3 +41,21 @@ page identity, display settlement, source authority or supported capabilities.
 #### Scenario: Changed or incomplete framebuffer
 - **WHEN** the framebuffer layout changes across the read, its storage does not hold the reported visible rectangle, or any visible row is incomplete
 - **THEN** the helper refuses without writing an image to stdout.
+
+### Requirement: SDK selects the RM1 side button for logical page input
+
+The shared navigation input planner SHALL select the right page button for
+logical Next and the left page button for Previous on an explicitly identified
+portrait RM1. Device admission and completion SHALL remain separate from
+input planning. Other model and orientation pairs SHALL retain their
+existing outcomes.
+
+#### Scenario: A supervised RM1 PDF transition
+
+- **WHEN** the verified firmware, GPIO key device, foreground fixture and current source frame match a reviewed two-page trial and the requested neighbor exists
+- **THEN** the trial may send one paired press and release for the planned side button and check fresh source and destination pixels separately.
+
+#### Scenario: Source selection or dispatch is uncertain
+
+- **WHEN** the fixture or current frame differs, buttons are already pressed, the endpoint differs, or a write or resulting destination cannot be confirmed
+- **THEN** the trial stops without another press or a navigation completion receipt.

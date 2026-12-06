@@ -15,3 +15,10 @@
 - [x] Add a supervised Linux framebuffer read and host controls for layout, panning, padding and truncation.
 - [x] Cross-compile the capture helper with the matching RM1 SDK.
 - [x] Verify the reviewed helper on the backed-up fixture and record independent landmarks and orientation. The [physical trial on firmware 3.29.1.0](../../../docs/rm1-framebuffer-capture.md#physical-result-on-firmware-32910) covers manual page turns. Native target and settled-render acceptance remain open.
+
+## Side-button qualification slice on 3.29.1.0
+
+- [x] Add a typed RM1 side-button plan to the existing SDK logical input path.
+- [x] Verify one bounded Linux key pulse and refusal/uncertainty boundaries in host controls.
+- [x] Exercise Next and Previous on the existing two-page PDF with guarded fresh captures.
+- [ ] Review the demonstrated boundary before advertising any native support.
