@@ -20,5 +20,5 @@
 
 - [x] Add a typed RM1 side-button plan to the existing SDK logical input path.
 - [x] Verify one bounded Linux key pulse and refusal/uncertainty boundaries in host controls.
-- [ ] Exercise Next and Previous on the existing two-page PDF with guarded fresh captures.
+- [x] Exercise Next and Previous on the existing two-page PDF with guarded fresh captures.
 - [ ] Review the demonstrated boundary before advertising any native support.

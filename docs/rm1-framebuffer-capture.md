@@ -65,3 +65,22 @@ accepts writes of complete input events. The vendor's
 [RM1 device tree](https://github.com/reMarkable/linux/blob/d54fe67bf86e918468b936f97a2ec39f4f87a3d9/arch/arm/boot/dts/zero-gravitas-factory.dts#L82-L104)
 assigns the two page keys. The ordinary `Platform::navigate` capability still
 requires a native source guard and completion evidence.
+
+### SDK-planned turns on the physical RM1
+
+On December 6, 2026, the shared SDK input planner and one-pulse Linux helper
+exercised the backed-up two-page PDF on firmware 3.29.1.0. The source matched
+the previously observed full-frame circle before sending input. The recorded
+PDF and its two saved page IDs and redirects stayed unchanged.
+
+| SDK request | One submitted key | Captured destination |
+| --- | --- | --- |
+| Next | Right (106) | Lower-right square, 2 / 2 |
+| Previous | Left (105) | Upper-left circle, 1 / 2 |
+
+Two fresh framebuffer reads matched the corresponding full-frame manual
+reference at each destination. The final pixels matched the original circle.
+The temporary tablet directory was removed. This verifies the SDK-planned
+button path and framebuffer evidence on the tested firmware. Native current
+page identity, physical panel settlement and production Reader admission
+remain open.
