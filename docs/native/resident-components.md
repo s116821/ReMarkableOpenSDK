@@ -83,13 +83,14 @@ direct input, multitouch slots and contact tracking IDs. This matches the
 [device Buddy opens for gestures](https://github.com/s116821/ReMarkableBuddies/blob/8651afb3e11bab6d515f1b3b7c08d9497350d785/src/device/input_observer.rs#L234)
 on this boot.
 
-The controller reported 1,404 × 1,872 through its read-only `sysinfo` attribute,
-matching Buddy’s gesture scale. The live multitouch device tree reported
+The controller reported 1,404 × 1,872 through its read-only `sysinfo` attribute.
+The live multitouch device tree reported
 `parade,flags = 0`. With that configuration, reMarkable’s published driver
 uses the controller dimensions without swapping axes or applying the virtual-key
-override. It subtracts one for the inclusive maximum, which gives an expected
-X maximum of 1,403 and Y maximum of 1,871. Direct evdev limits and the
-physical lower-right release remain unverified.
+override. On December 6, `EVIOCGABS` on `pt_mt` returned inclusive ranges of
+0–1,403 for `ABS_MT_POSITION_X` and 0–1,871 for `ABS_MT_POSITION_Y`. These
+ranges match Buddy’s input scale. Both axes reported zero resolution, so the
+driver supplies no units-per-millimeter value.
 [Controller report](https://github.com/reMarkable/linux/blob/d54fe67bf86e918468b936f97a2ec39f4f87a3d9/drivers/input/touchscreen/pt_core.c#L12525)
 · [Input axis setup](https://github.com/reMarkable/linux/blob/d54fe67bf86e918468b936f97a2ec39f4f87a3d9/drivers/input/touchscreen/pt_mt_common.c#L793)
 
