@@ -49,10 +49,11 @@ For the next firmware comparison, record both version fields, the device model,
 kernel release, running stock executable, loaded Qt Core and libc, and active
 stock service files. Compare these measurements with the last tested profile.
 Then record the SDK and consumer revisions used for each hardware result. For
-Buddy, start with a one-page notebook and one handwritten question. Observe the
-original page, capture it, open the adjacent page, and verify that the answer is
-visible and the original handwriting is intact. Record the first step that
-fails and any component that worked unchanged. Include the tablet orientation
+Buddy, start with a one-page notebook and one handwritten question. Trigger one
+lower-right hold. Verify that Buddy opens the adjacent conversation page before
+the first model request, shows the answer there, and preserves the source ink.
+Record the first step that fails and any component that worked unchanged.
+Include the tablet orientation
 when comparing gestures across this update. reMarkable describes a change to
 automatic rotation in its [3.29 release notes](https://support.remarkable.com/articles/Knowledge/Software-Release-3-29).
 
@@ -142,13 +143,13 @@ saved page ID by itself can therefore refer to a closed notebook. Earlier
 checks found an empty `LastOpen` on two reads and, separately, a saved page 1
 in this notebook. The screen state was unknown during those earlier checks.
 
-For the next comparison, confirm that stock Xochitl is showing **My files**.
-Open the same notebook and visually confirm the starting page. Turn to the
-other page once and confirm it is visible. Then return to **My files**.
-At each of the four screen states, sample `LastOpen` and the saved
-`cPages.lastOpened.value` while the screen is stable. Record which field
-changes, if any, coincide with opening the notebook, turning the page,
-and returning to **My files**.
+On future firmware, repeat the observations above and include a **My files**
+reading before opening the notebook. For page creation on `3.29.2.1`, the
+outstanding observation is a new page ID immediately after the source, with
+the stock reader visibly showing that new page. The SDK's Next request
+requires the target ID to exist beside the source before dispatch. On the
+last page of a stock notebook, reMarkable documents a swipe followed by a tap
+on **+**, or **Add page** in the toolbar. [SDK navigation](../../src/navigation.rs) · [reMarkable page controls](https://support.remarkable.com/s/getting-started/step-3)
 
 The existing [Buddy saved-page renderer](https://github.com/s116821/ReMarkableBuddies/blob/dc1d02883cc4138dfce052a61058a1ba1b0320dc/src/retrieval/notebook/saved_render.rs)
 also read a one-page handwritten notebook from this RM2 on December 3. Its
