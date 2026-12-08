@@ -63,6 +63,18 @@ assert_eq!(plan.movements().last(), Some(&(100, 512)));
 
 Reader retains model/orientation admission, input conversion, dispatch, release and observed completion. See THIRD_PARTY_NOTICES.md for adapted Buddy source provenance.
 
+## Comparing saved notebook pages
+
+From an SDK checkout, run `cargo run --locked --example observed-page-insertion -- before.json after.json`
+to find the page added immediately after the original page. Each JSON file
+contains the same notebook's `documentId`, its ordered `activePageOrder` UUID
+array, and its `savedPageId`. The first saved selection identifies the original
+page. The second may be null if the selection is unknown.
+
+The command reports the new page UUID when the rest of the order is intact.
+It reports the saved selection separately. To establish what is visible, use
+an observation from the tablet screen.
+
 ## Saved development capture evidence
 
 Enable `development-capture` to validate already-collected v11 completion/PNG bytes with `development_capture::ReadOnlyDevelopmentCapture::from_collected_v11(&expected, completion, png)`. Supply an `ExpectedCaptureBinding` from the saved collection record, never a guessed current document. The result owns the original bytes and reports `DevelopmentUnqualifiedHistoricalCorrespondence`. Bounds, schema, expected bindings, digest and decoded image dimensions are checked before acceptance.

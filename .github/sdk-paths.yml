@@ -7,6 +7,6 @@ application:
   - '!THIRD_PARTY_NOTICES.md'
   - '!CHANGELOG.md'
   - '!SECURITY.md'
-  - '!docs/**'
+  - '!docs/**/!(*.rs)'
   - '!cicd/release/README.md'
   - '!openspec/**/*.md'
