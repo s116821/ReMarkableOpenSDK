@@ -46,9 +46,10 @@ A separate December 8 static ELF check examined the page-creation library from
 the signed Buddy preview `0.79.0_pre10-r0`. On RM2 firmware `3.29.2.1`, all 10
 required shared libraries were present under their expected names and supplied
 all 357 strong imports and 22 required symbol-version entries. This establishes
-static link coverage. The installed test still needs to show that
-`InsertAfter` creates exactly one adjacent page in the open notebook and that
-the stock editor selects that page with the source ink intact.
+static link coverage. Page creation on `3.29.2.1` still needs a qualified SDK
+implementation. It must demonstrate that `InsertAfter` creates exactly one
+adjacent page in the open notebook and that the stock editor selects that page
+with the source ink intact.
 [SDK insertion and selection contract](../../src/native_adapter.rs)
 
 On December 4, the tablet's `os-release` reported firmware `IMG_VERSION=3.29.2.1`
