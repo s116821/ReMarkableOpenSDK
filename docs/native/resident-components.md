@@ -1,9 +1,11 @@
 # Resident native adapter components
 
 The SDK's Rust `native-adapter` feature and `native/resident` implement a bounded
-request protocol and Linux/Qt endpoint. `native/rm2_3_28_0_172` contains the native
-Reader mechanisms being integrated for the exact RM2 3.28.0.172 profile. These
-components do not yet form a qualified, activatable product adapter.
+request protocol and Linux/Qt endpoint. The default adapter build admits
+read-only requests. A separately admitted Buddy development package installed
+on RM2 firmware `3.28.0.172` inserted and wrote one adjacent note page in a
+five-page annotated PDF. It preserved the original PDF and all five existing
+pages. [SDK integration](https://github.com/s116821/ReMarkableOpenSDK/pull/31) · [Buddy integration](https://github.com/s116821/ReMarkableBuddies/pull/60)
 
 ## RM2 firmware comparison
 
@@ -39,6 +41,16 @@ against the installed libraries whenever their hashes change. This check
 covers the Linux dependencies of that binary. The active notebook page and
 adjacent-page operation require a separate test in the stock UI.
 [Buddy v0.79.5 release manifest](https://github.com/s116821/ReMarkableBuddies/releases/download/v0.79.5/provenance.json) · [3.28 runtime baseline](https://github.com/s116821/ReMarkableBuddies/blob/f0b1d5a30d6b3cb92749243385ee35de40720001/cicd/release/rm2-runtime-baseline.json)
+
+A separate December 8 static ELF check examined the page-creation library from
+the signed Buddy preview `0.79.0_pre10-r0`. On RM2 firmware `3.29.2.1`, all 10
+required shared libraries were present under their expected names and supplied
+all 357 strong imports and 22 required symbol-version entries. This establishes
+static link coverage. Page creation on `3.29.2.1` still needs a qualified SDK
+implementation. It must demonstrate that `InsertAfter` creates exactly one
+adjacent page in the open notebook and that the stock editor selects that page
+with the source ink intact.
+[SDK insertion and selection contract](../../src/native_adapter.rs)
 
 On December 4, the tablet's `os-release` reported firmware `IMG_VERSION=3.29.2.1`
 and Codex Linux `VERSION_ID=6.0.113`. On that date the latest published RM2
