@@ -1,8 +1,34 @@
 //! Logical actions and explicit synthetic completion, never native write authority.
 pub mod gesture;
 
-use crate::{OperationId, PageKey, PageObservation, RejectionReason, UnsupportedReason};
+use crate::{OperationId, PageKey, PageObservation, RejectionReason, UnsupportedReason, Uuid};
 use std::collections::HashSet;
+
+/// Identifies the single page added immediately after `source` in two saved
+/// page orders. This comparison says nothing about selection or who added it.
+pub fn inserted_successor(
+    source: PageKey,
+    before: &[Uuid],
+    after_document: Uuid,
+    after: &[Uuid],
+) -> Option<PageKey> {
+    if source.document != after_document || before.len().checked_add(1) != Some(after.len()) {
+        return None;
+    }
+    let original: HashSet<_> = before.iter().copied().collect();
+    if original.len() != before.len() {
+        return None;
+    }
+    let at = before.iter().position(|id| *id == source.page)? + 1;
+    let added = after[at];
+    if original.contains(&added) || before[..at] != after[..at] || before[at..] != after[at + 1..] {
+        return None;
+    }
+    Some(PageKey {
+        document: after_document,
+        page: added,
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogicalDirection {

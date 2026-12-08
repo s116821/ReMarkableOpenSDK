@@ -1101,12 +1101,13 @@ impl Session {
                     after_order,
                 },
             ) => {
-                *target
-                    == PageKey {
-                        document: value.source.page.document,
-                        page: value.target,
-                    }
-                    && *after_order == value.expected_after_order()
+                target.page == value.target
+                    && crate::navigation::inserted_successor(
+                        value.source.page(),
+                        value.source.order(),
+                        target.document,
+                        after_order,
+                    ) == Some(*target)
             }
             (
                 Command::Reconcile(value),

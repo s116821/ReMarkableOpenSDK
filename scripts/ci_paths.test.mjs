@@ -16,6 +16,7 @@ for (const [name, files, expected, rename, push] of [
   ['named release guidance', ['cicd/release/README.md'], false],
   ['license inventory input', ['scripts/dependency-license-inventory.json'], true],
   ['documentation asset', ['docs/screenshots/sample.png'], false],
+  ['Rust example in documentation', ['docs/examples/observed_page_insertion.rs'], true],
   ['Rust source', ['src/lib.rs'], true],
   ['nested source Markdown', ['src/README.md'], true],
   ['dependency lock', ['Cargo.lock'], true],
