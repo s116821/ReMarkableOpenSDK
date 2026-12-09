@@ -41,9 +41,12 @@ own, and agree how to stop the feature and recover stock UI access before testin
    Confirm which original page supplied the question, that the adjacent
    conversation is visibly open before the first model request, and that the
    answer appears on that page with the original ink intact. Record the first
-   missing step so the next developer can resume there. Check reuse of an
-   existing adjacent conversation and middle insertion separately if the release
-   claims them. If admission or any required physical check fails, keep that
+   missing step so the next developer can resume there. Check existing-page reuse
+   and middle insertion separately if the release claims them. For continuity
+   across an upgrade, create the disposable conversation on the previous firmware
+   and retain its Buddy data. Submit a follow-up after the update and verify that
+   the reply appears once on the same page with the prior exchange intact.
+   If admission or any required physical check fails, keep that
    feature disabled for this profile. Stop on uncertain page changes and
    reconcile the original request before any retry. Use the package's supported
    stop or rollback path to return to stock operation. Restore an older adapter
@@ -70,6 +73,11 @@ service's request handler. In the December 9 combined preview source, Buddy's
 [output profile check](https://github.com/s116821/ReMarkableBuddies/blob/444498c3a6a7b4170b53c6f348a5679c23f8ad6d/src/workflow/resident_output/development.rs#L1212-L1233)
 accepts only RM2 `3.28.0.172`. On `3.29.2.1` it returns before the request can
 [select the stock page turn](https://github.com/s116821/ReMarkableBuddies/blob/444498c3a6a7b4170b53c6f348a5679c23f8ad6d/src/workflow/resident_source.rs#L2166-L2175).
+
+If a fresh conversation works and a pre-update one refuses to open, compare the
+adapter and profile digests in its saved binding with those from the current
+capture. The December 9 preview declines to reuse the binding if either digest
+changed, even when the notebook and page IDs still match. [Buddy binding lookup](https://github.com/s116821/ReMarkableBuddies/blob/444498c3a6a7b4170b53c6f348a5679c23f8ad6d/src/conversation/resident_capture.rs#L475-L519)
 
 ### Firmware and library measurements
 
