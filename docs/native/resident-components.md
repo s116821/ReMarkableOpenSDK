@@ -23,15 +23,13 @@ own, and agree how to stop the feature and recover stock UI access before testin
    signed consumer package for each result. Check the published toolchain
    against the image version.
    [reMarkable SDK downloads](https://developer.remarkable.com/links)
-2. **Recheck each capability at its own boundary.** Compare the actual
-   executable's required imports and symbol versions when its providers change.
-   Check the touchscreen identity, reported axes and orientation for gesture
-   handling. Use the same disposable page and an ink digest or saved render to
-   compare the saved format. Check open, turn and close against the actual
-   screen before reusing saved selection as corroboration. Qualify live capture
-   separately with a visible screen comparison. Carry forward each capability
-   after its targeted check passes. Reopen a wider investigation only if the
-   relevant interface changed or its check fails.
+2. **Reuse the checks whose inputs still match.** Compare the app's required
+   imports when its binary or libraries change. If touch handling changes,
+   check device identity, axes and orientation. If the saved format changes,
+   render the same ink sample. For a changed selection or capture interface,
+   check open, turn and close against the screen and compare the captured ink
+   with the visible page. A firmware version change alone does not require
+   repeating every component test.
 3. **Requalify the pinned parts.** Confirm the exact model/firmware profile and
    supported operations, the startup admission for the new adapter build, and the
    matching signed consumer package and Vellum OS dependency. After stock cold
@@ -42,7 +40,8 @@ own, and agree how to stop the feature and recover stock UI access before testin
    Buddy workflow, use one lower-right hold on a one-page handwritten question.
    Confirm which original page supplied the question, that the adjacent
    conversation is visibly open before the first model request, and that the
-   answer appears on that page with the original ink intact. Check reuse of an
+   answer appears on that page with the original ink intact. Record the first
+   missing step so the next developer can resume there. Check reuse of an
    existing adjacent conversation and middle insertion separately if the release
    claims them. If admission or any required physical check fails, keep that
    feature disabled for this profile. Stop on uncertain page changes and
