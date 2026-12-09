@@ -65,9 +65,11 @@ off-device. Neither check substitutes for installed feature acceptance.
 | Middle insertion | The signed 3.28.0.172 Buddy trial inserted and wrote one adjacent note page in an annotated PDF, preserving the five original pages. The new firmware has no qualified SDK middle-insertion result. |
 | Installed Buddy on 3.29.2.1 | The old signed preview refused the new OS before transfer. The remaining acceptance is a lower-right hold that acquires the original handwritten question, opens the adjacent conversation before the first model request, then shows the answer there. |
 
-The stock result establishes creation and selection for that manual last-page
-sequence. The checks below record which independent parts survived the update
-and why the existing adapter and package still need new qualification.
+When a stock gesture works but Buddy refuses the request, trace the installed
+service's request handler. In the December 9 combined preview source, Buddy's
+[output profile check](https://github.com/s116821/ReMarkableBuddies/blob/444498c3a6a7b4170b53c6f348a5679c23f8ad6d/src/workflow/resident_output/development.rs#L1212-L1233)
+accepts only RM2 `3.28.0.172`. On `3.29.2.1` it returns before the request can
+[select the stock page turn](https://github.com/s116821/ReMarkableBuddies/blob/444498c3a6a7b4170b53c6f348a5679c23f8ad6d/src/workflow/resident_source.rs#L2166-L2175).
 
 ### Firmware and library measurements
 
@@ -135,8 +137,11 @@ measured on 3.29.2.1. For each changed provider, check the candidate's required
 symbols and versions against its exports. Include libc when checking forwarded
 pthread and libdl imports. If a file is missing, resolve its path first.
 For unchanged libraries and loader, check only imports added since the
-previously verified build. Buddy lists them by provider in the release
-manifest's `artifacts["armv7-unknown-linux-gnueabihf"].elf`.
+previously verified build. In Buddy's release `provenance.json`, the ARMv7
+entry under `artifacts["armv7-unknown-linux-gnueabihf"]` lists imports by
+provider in `elf`. Its `runtime.firmware_baseline` and `runtime.baseline_sha256`
+identify the baseline the build checked. The v0.81.7 build used `3.28.0.172`.
+The 3.29.2.1 result below comes from the tablet measurements.
 
 For example, Buddy v0.81.7 and v0.79.5 require the same 196 strong imports
 and 21 provider-version entries, with the same interpreter, ELF class, machine
