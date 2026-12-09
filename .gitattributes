@@ -7,3 +7,4 @@ native/rm2_3_28_0_172/Dobby-LICENSE -text
 native/rm2_3_28_0_172/installed-reader-insert-v1.json text eol=lf
 native/rm2_3_28_0_172/installed-reader-insert-v1.sha256 text eol=lf
 native/rm2_3_28_0_172/*.sh text eol=lf
+docs/native/*.sha256 text eol=lf

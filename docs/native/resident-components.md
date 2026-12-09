@@ -18,8 +18,10 @@ own, and agree how to stop the feature and recover stock UI access before testin
 1. **Record what changed.** Record the model, exact firmware and OS image
    versions, kernel, stock UI build identity, Qt Core and libc versions or
    digests, and stock service unit/drop-in. Compare with the last qualified
-   profile. Record the SDK revision and signed consumer package for every new
-   result. Check the published toolchain against the image version.
+   profile. The [3.29.2.1 library checksums](#comparing-the-rm2-linux-libraries)
+   identify unchanged runtime libraries in one pass. Record the SDK revision and
+   signed consumer package for each result. Check the published toolchain
+   against the image version.
    [reMarkable SDK downloads](https://developer.remarkable.com/links)
 2. **Recheck each capability at its own boundary.** Compare the actual
    executable's required imports and symbol versions when its providers change.
@@ -97,10 +99,6 @@ A December 4 comparison of the tablet’s libraries against Buddy v0.79.5
 found the expected ARM hard-float loader at `/lib/ld-linux-armhf.so.3`,
 all 196 required dynamic symbols and all 21 required symbol-version entries.
 On this firmware, libc supplies the 39 pthread imports and one libdl import.
-For future updates, compare the release’s required imports and versions
-against the installed libraries whenever their hashes change. This check
-covers the Linux dependencies of that binary. The active notebook page and
-adjacent-page operation require a separate test in the stock UI.
 [Buddy v0.79.5 release manifest](https://github.com/s116821/ReMarkableBuddies/releases/download/v0.79.5/provenance.json) · [3.28 runtime baseline](https://github.com/s116821/ReMarkableBuddies/blob/f0b1d5a30d6b3cb92749243385ee35de40720001/cicd/release/rm2-runtime-baseline.json)
 
 A separate December 8 static ELF check examined the page-creation library from
@@ -121,6 +119,32 @@ toolchain was for image `6.0.112` and firmware `3.29.1.0`.
 Record portrait or landscape orientation with each physical result when
 comparing gesture behavior. reMarkable changed automatic rotation in its
 [3.29 release notes](https://support.remarkable.com/articles/Knowledge/Software-Release-3-29).
+
+### Comparing the RM2 Linux libraries
+
+In a POSIX shell at the root of the SDK checkout, set `RM2_HOST` to the
+existing trusted SSH alias for your development RM2. This checks the six
+files in place.
+
+```sh
+ssh -o StrictHostKeyChecking=yes "$RM2_HOST" 'cd /lib && sha256sum -c -' < docs/native/rm2-3.29.2.1-libraries.sha256
+```
+
+The [checksum file](rm2-3.29.2.1-libraries.sha256) records the six libraries
+measured on 3.29.2.1. For each changed provider, check the candidate's required
+symbols and versions against its exports. Include libc when checking forwarded
+pthread and libdl imports. If a file is missing, resolve its path first.
+For unchanged libraries and loader, check only imports added since the
+previously verified build. Buddy lists them by provider in the release
+manifest's `artifacts["armv7-unknown-linux-gnueabihf"].elf`.
+
+For example, Buddy v0.81.7 and v0.79.5 require the same 196 strong imports
+and 21 provider-version entries, with the same interpreter, ELF class, machine
+and ARM flags. The earlier tablet measurements cover dynamic linking for both
+stable executables on 3.29.2.1.
+Page selection, capture of fresh ink and the visible answer have their own
+[installed Buddy check](#qualify-the-next-firmware-update).
+[Buddy v0.81.7 release manifest](https://github.com/s116821/ReMarkableBuddies/releases/download/v0.81.7/provenance.json)
 
 ### Installing a compatible preview after an OS update
 
