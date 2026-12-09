@@ -127,7 +127,8 @@ existing trusted SSH alias for your development RM2. This checks the six
 files in place.
 
 ```sh
-ssh -o StrictHostKeyChecking=yes "$RM2_HOST" 'cd /lib && sha256sum -c -' < docs/native/rm2-3.29.2.1-libraries.sha256
+git show HEAD:docs/native/rm2-3.29.2.1-libraries.sha256 |
+  ssh -o StrictHostKeyChecking=yes "$RM2_HOST" 'cd /lib && sha256sum -c -'
 ```
 
 The [checksum file](rm2-3.29.2.1-libraries.sha256) records the six libraries
