@@ -9,6 +9,67 @@ pages. [SDK integration](https://github.com/s116821/ReMarkableOpenSDK/pull/31) �
 
 ## RM2 firmware comparison
 
+### Qualify the next firmware update
+
+Use an authorized development RM2 and a disposable notebook. Keep the last
+qualified SDK and signed app release available, confirm that stock works on its
+own, and agree how to stop the feature and recover stock UI access before testing.
+
+1. **Record what changed.** Record the model, exact firmware and OS image
+   versions, kernel, stock UI build identity, Qt Core and libc versions or
+   digests, and stock service unit/drop-in. Compare with the last qualified
+   profile. Record the SDK revision and signed consumer package for every new
+   result. Check the published toolchain against the image version.
+   [reMarkable SDK downloads](https://developer.remarkable.com/links)
+2. **Recheck each capability at its own boundary.** Compare the actual
+   executable's required imports and symbol versions when its providers change.
+   Check the touchscreen identity, reported axes and orientation for gesture
+   handling. Use the same disposable page and an ink digest or saved render to
+   compare the saved format. Check open, turn and close against the actual
+   screen before reusing saved selection as corroboration. Qualify live capture
+   separately with a visible screen comparison. Carry forward each capability
+   after its targeted check passes. Reopen a wider investigation only if the
+   relevant interface changed or its check fails.
+3. **Requalify the pinned parts.** Confirm the exact model/firmware profile and
+   supported operations, the startup admission for the new adapter build, and the
+   matching signed consumer package and Vellum OS dependency. After stock cold
+   boot, verify normal startup and readiness for that package. A matching service
+   file, Qt version string, or complete ELF import check is insufficient for
+   reuse of the old page adapter. [SDK build and admission contract](../../native/rm2_3_28_0_172/BUILD.md)
+4. **Verify the actual feature, then stop at the first failure.** In the shipped
+   Buddy workflow, use one lower-right hold on a one-page handwritten question.
+   Confirm which original page supplied the question, that the adjacent
+   conversation is visibly open before the first model request, and that the
+   answer appears on that page with the original ink intact. Check reuse of an
+   existing adjacent conversation and middle insertion separately if the release
+   claims them. If admission or any required physical check fails, keep that
+   feature disabled for this profile. Stop on uncertain page changes and
+   reconcile the original request before any retry. Use the package's supported
+   stop or rollback path to return to stock operation. Restore an older adapter
+   only on its matching qualified firmware.
+
+For a stock-only page check, use the documented controls and witness the screen
+before and after. Compare the saved order with the existing
+[page-observation example](../../README.md#comparing-saved-notebook-pages) and
+record the original ink digest separately. The SDK's
+[protocol regression suite](../../README.md#resident-adapter-integration) can run
+off-device. Neither check substitutes for installed feature acceptance.
+
+### Worked example · 3.28.0.172 to 3.29.2.1
+
+| Check | Result |
+| --- | --- |
+| Existing neighbor | On 3.29.2.1 a witnessed forward turn in a two-page notebook updated its saved page UUID. The pointer persisted after exit to **My files**. The SDK's [Next contract](../../src/navigation.rs) requires an existing adjacent target. |
+| Stock last-page creation | On December 9, two stock swipes from a one-page notebook on 3.29.2.1 left page 2 visibly open. The saved order added exactly one adjacent UUID. The saved selection and index agreed, the original ink digest matched, and the new Blank page had a regular 424-byte scene. |
+| Middle insertion | The signed 3.28.0.172 Buddy trial inserted and wrote one adjacent note page in an annotated PDF, preserving the five original pages. The new firmware has no qualified SDK middle-insertion result. |
+| Installed Buddy on 3.29.2.1 | The old signed preview refused the new OS before transfer. The remaining acceptance is a lower-right hold that acquires the original handwritten question, opens the adjacent conversation before the first model request, then shows the answer there. |
+
+The stock result establishes creation and selection for that manual last-page
+sequence. The checks below record which independent parts survived the update
+and why the existing adapter and package still need new qualification.
+
+### Firmware and library measurements
+
 The November 25, 2026 readback compared the running stock UI on an RM2 with the
 previous [SDK profile](../../native/rm2_3_28_0_172/profile.json) and the
 [Buddy preview's install policy](https://github.com/s116821/ReMarkableBuddies/blob/df6275605ed5ad3effe44d5b5bed92a2c84744e8/cicd/deploy/rm2-resident/policy.json).
@@ -57,17 +118,9 @@ and Codex Linux `VERSION_ID=6.0.113`. On that date the latest published RM2
 toolchain was for image `6.0.112` and firmware `3.29.1.0`.
 [reMarkable SDK downloads](https://developer.remarkable.com/links)
 
-For the next firmware comparison, record both version fields, the device model,
-kernel release, running stock executable, loaded Qt Core and libc, and active
-stock service files. Compare these measurements with the last tested profile.
-Then record the SDK and consumer revisions used for each hardware result. For
-Buddy, start with a one-page notebook and one handwritten question. Trigger one
-lower-right hold. Verify that Buddy opens the adjacent conversation page before
-the first model request, shows the answer there, and preserves the source ink.
-Record the first step that fails and any component that worked unchanged.
-Include the tablet orientation
-when comparing gestures across this update. reMarkable describes a change to
-automatic rotation in its [3.29 release notes](https://support.remarkable.com/articles/Knowledge/Software-Release-3-29).
+Record portrait or landscape orientation with each physical result when
+comparing gesture behavior. reMarkable changed automatic rotation in its
+[3.29 release notes](https://support.remarkable.com/articles/Knowledge/Software-Release-3-29).
 
 ### Installing a compatible preview after an OS update
 
@@ -155,13 +208,12 @@ saved page ID by itself can therefore refer to a closed notebook. Earlier
 checks found an empty `LastOpen` on two reads and, separately, a saved page 1
 in this notebook. The screen state was unknown during those earlier checks.
 
-On future firmware, repeat the observations above and include a **My files**
-reading before opening the notebook. For page creation on `3.29.2.1`, the
-outstanding observation is a new page ID immediately after the source, with
-the stock reader visibly showing that new page. The SDK's Next request
-requires the target ID to exist beside the source before dispatch. On the
-last page of a stock notebook, reMarkable documents a swipe followed by a tap
-on **+**, or **Add page** in the toolbar. [SDK navigation](../../src/navigation.rs) · [reMarkable page controls](https://support.remarkable.com/s/getting-started/step-3)
+On the next firmware, include a witnessed **My files** reading before opening
+the test notebook. For the last-page check, reMarkable documents a swipe
+followed by a tap on **+**, or **Add page** in the toolbar. Record the control
+actually used and compare the same notebook's saved page order and original ink
+after the new page is visibly selected.
+[reMarkable page controls](https://support.remarkable.com/s/getting-started/step-3)
 
 The existing [Buddy saved-page renderer](https://github.com/s116821/ReMarkableBuddies/blob/dc1d02883cc4138dfce052a61058a1ba1b0320dc/src/retrieval/notebook/saved_render.rs)
 also read a one-page handwritten notebook from this RM2 on December 3. Its
