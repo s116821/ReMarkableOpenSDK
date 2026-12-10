@@ -52,8 +52,9 @@ own, and agree how to stop the feature and recover stock UI access before testin
    missing step so the next developer can resume there. Check existing-page reuse
    and middle insertion separately if the release claims them. For continuity
    across an upgrade, create the disposable conversation on the previous firmware
-   and retain its Buddy data. Submit a follow-up after the update and verify that
-   the reply appears once on the same page with the prior exchange intact.
+   and retain its Buddy data. Add a user edit to the conversation. After the
+   update, submit a follow-up and verify that it appears once on the same page
+   with both the earlier exchange and the edit intact.
    If admission or any required physical check fails, keep that
    feature disabled for this profile. Stop on uncertain page changes and
    reconcile the original request before any retry. Use the package's supported
@@ -76,22 +77,19 @@ off-device. Neither check substitutes for installed feature acceptance.
 | Middle insertion | The signed 3.28.0.172 Buddy trial inserted and wrote one adjacent note page in an annotated PDF, preserving the five original pages. The new firmware has no qualified SDK middle-insertion result. |
 | Installed Buddy on 3.29.2.1 | The old signed preview refused the new OS before transfer. The remaining acceptance is a lower-right hold that captures the fresh handwritten question, opens the adjacent conversation before the first model request, then shows the answer there. |
 
-When a stock gesture works but Buddy refuses the request, trace the installed
-service's request handler. In the December 9 combined preview source, Buddy's
-[output profile check](https://github.com/s116821/ReMarkableBuddies/blob/444498c3a6a7b4170b53c6f348a5679c23f8ad6d/src/workflow/resident_output/development.rs#L1212-L1233)
-accepts only RM2 `3.28.0.172`. On `3.29.2.1` it returns before the request can
-[select the stock page turn](https://github.com/s116821/ReMarkableBuddies/blob/444498c3a6a7b4170b53c6f348a5679c23f8ad6d/src/workflow/resident_source.rs#L2166-L2175).
-For recovery and vendor companion startup, compare the package policy with the
-compiled platform check. The CI regression checks that their firmware and kernel
-values agree.
-[Package policy](https://github.com/s116821/ReMarkableBuddies/blob/fb9b7c47b006c86a3939f5c4a8dafb60b80377dd/cicd/deploy/rm2-resident/policy.json#L2-L6)
-· [Compiled recovery platform](https://github.com/s116821/ReMarkableBuddies/blob/fb9b7c47b006c86a3939f5c4a8dafb60b80377dd/src/workflow/resident_supervisor/recovery.rs#L25-L28)
-· [Policy agreement test](https://github.com/s116821/ReMarkableBuddies/blob/fb9b7c47b006c86a3939f5c4a8dafb60b80377dd/src/workflow/resident_supervisor/recovery/tests.rs#L675-L685)
+The 3.29 port exposed two checks in Buddy’s own code.
 
-If a fresh conversation works and a pre-update one refuses to open, compare the
-adapter and profile digests in its saved binding with those from the current
-capture. The December 9 preview declines to reuse the binding if either digest
-changed, even when the notebook and page IDs still match. [Buddy binding lookup](https://github.com/s116821/ReMarkableBuddies/blob/444498c3a6a7b4170b53c6f348a5679c23f8ad6d/src/conversation/resident_capture.rs#L475-L519)
+- **Stock turns the page, but Buddy stops before the turn.** The early preview
+  checked the previous firmware a second time in its page-output handler. The
+  combined preview checks the installed package’s approved model, firmware and
+  runtime there. Recovery keeps its own firmware and kernel requirements.
+  [Output policy fix](https://github.com/s116821/ReMarkableBuddies/pull/405) ·
+  [Recovery policy check](https://github.com/s116821/ReMarkableBuddies/blob/fb9b7c47b006c86a3939f5c4a8dafb60b80377dd/src/workflow/resident_supervisor/recovery/tests.rs#L675-L685)
+- **New conversations work, but an existing one will not reopen.** An early
+  preview compared the current adapter against the one that created the saved
+  binding. The notebook and page IDs identify the conversation across updates.
+  Verify the running adapter, the selected page and its current contents before
+  appending a reply. [Conversation page requirements](https://github.com/s116821/ReMarkableBuddiesDocs/blob/main/openspec/specs/reader-answer-pages/spec.md#requirement-blank-and-existing-answer-page-classification)
 
 ### Firmware and library measurements
 
