@@ -216,11 +216,24 @@ running UI assigns to a physical touch still needs an on-screen check.
 
 ### Standard framebuffer on 3.29.2.1
 
-On December 3, 2026, a read of the stock RM2 found `/dev/fb0` and its
-`/sys/class/graphics/fb0` entry. The driver was `mxsfb`. `fbset -s` reported
-a 260 × 1408 mode, a 260 × 23936 virtual buffer and 32 bits per pixel. The
-check read mode information only. Mapping these values to the visible notebook
-page still requires a verified capture on this RM2.
+On December 3, 2026, a stock RM2 running 3.29.2.1 exposed `/dev/fb0` and
+`/sys/class/graphics/fb0` with the `mxsfb` driver. `fbset -s` reported a
+260 × 1408 mode, a 260 × 23936 virtual buffer and 32 bits per pixel. The
+measurement recorded mode geometry only.
+
+The Linux porting discussion documents the same mode. The virtual height
+of 23936 rows holds 17 frames of 1408 rows for sending e-paper panel drive
+waveforms through the LCD controller. Separately, a 2020 rmkit report
+described identical checksums from direct `/dev/fb0` reads across devices
+and screen states.
+[RM2 display transport](https://lkml.indiana.edu/hypermail/linux/kernel/2108.1/07563.html)
+· [Mode and frame count](https://lkml.rescloud.iu.edu/2110.2/05718.html)
+· [Older readback report](https://rmkit.dev/news/rm2-status/)
+
+If a later RM2 firmware reports the same `mxsfb` mode, stop the `/dev/fb0`
+capture check after reading the mode. Live notebook capture still requires
+a supported application-level interface and verification against the visible
+page.
 
 For comparison, a physical RM1 on 3.28.0.172 returned a 1404 × 1872 frame
 with a 2816-byte row stride and RGB565 pixels. These samples cover two
