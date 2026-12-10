@@ -64,15 +64,21 @@ off-device. Neither check substitutes for installed feature acceptance.
 | Check | Result |
 | --- | --- |
 | Existing neighbor | On 3.29.2.1 a witnessed forward turn in a two-page notebook updated its saved page UUID. The pointer persisted after exit to **My files**. The SDK's [Next contract](../../src/navigation.rs) requires an existing adjacent target. |
-| Stock last-page creation | On December 9, two stock swipes from a one-page notebook on 3.29.2.1 left page 2 visibly open. The saved order added exactly one adjacent UUID. The saved selection and index agreed, the original ink digest matched, and the new Blank page had a regular 424-byte scene. |
+| Stock last-page creation | On December 9, two stock swipes from a one-page notebook on 3.29.2.1 left page 2 visibly open. The saved order added exactly one adjacent UUID. The saved selection and index agreed, the original ink digest matched, and the new Blank page had a regular 424-byte scene. In an off-tablet check, Buddy recognized the original saved scene as ink, refused it as a blank destination, and accepted the adjacent saved scene as blank. [Buddy scene parser](https://github.com/s116821/ReMarkableBuddies/blob/fb9b7c47b006c86a3939f5c4a8dafb60b80377dd/src/device/native_text.rs#L372-L385) |
 | Middle insertion | The signed 3.28.0.172 Buddy trial inserted and wrote one adjacent note page in an annotated PDF, preserving the five original pages. The new firmware has no qualified SDK middle-insertion result. |
-| Installed Buddy on 3.29.2.1 | The old signed preview refused the new OS before transfer. The remaining acceptance is a lower-right hold that acquires the original handwritten question, opens the adjacent conversation before the first model request, then shows the answer there. |
+| Installed Buddy on 3.29.2.1 | The old signed preview refused the new OS before transfer. The remaining acceptance is a lower-right hold that captures the fresh handwritten question, opens the adjacent conversation before the first model request, then shows the answer there. |
 
 When a stock gesture works but Buddy refuses the request, trace the installed
 service's request handler. In the December 9 combined preview source, Buddy's
 [output profile check](https://github.com/s116821/ReMarkableBuddies/blob/444498c3a6a7b4170b53c6f348a5679c23f8ad6d/src/workflow/resident_output/development.rs#L1212-L1233)
 accepts only RM2 `3.28.0.172`. On `3.29.2.1` it returns before the request can
 [select the stock page turn](https://github.com/s116821/ReMarkableBuddies/blob/444498c3a6a7b4170b53c6f348a5679c23f8ad6d/src/workflow/resident_source.rs#L2166-L2175).
+For recovery and vendor companion startup, compare the package policy with the
+compiled platform check. The CI regression checks that their firmware and kernel
+values agree.
+[Package policy](https://github.com/s116821/ReMarkableBuddies/blob/fb9b7c47b006c86a3939f5c4a8dafb60b80377dd/cicd/deploy/rm2-resident/policy.json#L2-L6)
+· [Compiled recovery platform](https://github.com/s116821/ReMarkableBuddies/blob/fb9b7c47b006c86a3939f5c4a8dafb60b80377dd/src/workflow/resident_supervisor/recovery.rs#L25-L28)
+· [Policy agreement test](https://github.com/s116821/ReMarkableBuddies/blob/fb9b7c47b006c86a3939f5c4a8dafb60b80377dd/src/workflow/resident_supervisor/recovery/tests.rs#L675-L685)
 
 If a fresh conversation works and a pre-update one refuses to open, compare the
 adapter and profile digests in its saved binding with those from the current
