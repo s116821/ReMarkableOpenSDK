@@ -30,6 +30,14 @@ own, and agree how to stop the feature and recover stock UI access before testin
    check open, turn and close against the screen and compare the captured ink
    with the visible page. A firmware version change alone does not require
    repeating every component test.
+
+   If the tablet updates mid-test, keep the last firmware and signed Buddy
+   package that passed the full workflow as the working baseline. Compare the
+   new build with the partially tested build too. For each result you reuse,
+   keep its original firmware and evidence link. Once the new package is ready,
+   resume at the first unverified step on the tablet. The intermediate firmware
+   can stay marked partially tested.
+
 3. **Requalify the pinned parts.** Confirm the exact model/firmware profile and
    supported operations, the startup admission for the new adapter build, and the
    matching signed consumer package and Vellum OS dependency. After stock cold
