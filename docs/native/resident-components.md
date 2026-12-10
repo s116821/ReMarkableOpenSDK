@@ -257,6 +257,12 @@ saved page ID by itself can therefore refer to a closed notebook. Earlier
 checks found an empty `LastOpen` on two reads and, separately, a saved page 1
 in this notebook. The screen state was unknown during those earlier checks.
 
+On December 10, the same firmware reported identical `LastOpen`, saved page ID,
+index, page order and visit revision as a reader switched from page 1 to the
+two thumbnails in **Page overview** and back to page 1 in the editor.
+The original ink digest also matched throughout. On future firmware, repeat
+this comparison before using any of these fields to identify the active editor.
+
 On the next firmware, include a witnessed **My files** reading before opening
 the test notebook. For the last-page check, reMarkable documents a swipe
 followed by a tap on **+**, or **Add page** in the toolbar. Record the control
