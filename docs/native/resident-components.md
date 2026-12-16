@@ -44,13 +44,16 @@ own, and agree how to stop the feature and recover stock UI access before testin
    boot, verify normal startup and readiness for that package. A matching service
    file, Qt version string, or complete ELF import check is insufficient for
    reuse of the old page adapter. [SDK build and admission contract](../../native/rm2_3_28_0_172/BUILD.md)
-4. **Verify the actual feature, then stop at the first failure.** In the shipped
-   Buddy workflow, use one lower-right hold on a one-page handwritten question.
-   Confirm which original page supplied the question, that the adjacent
-   conversation is visibly open before the first model request, and that the
-   answer appears on that page with the original ink intact. Record the first
-   missing step so the next developer can resume there. Check existing-page reuse
-   and middle insertion separately if the release claims them. For continuity
+4. **Verify insertion between two existing pages first.** Follow the
+   [installed Buddy test](https://github.com/s116821/ReMarkableBuddiesDocs/blob/42a7826da3d84e8e69b964c1d898dfd54859b2ac/.agents/skills/reader-buddy-testing/SKILL.md).
+   Start with a handwritten question on A and ordinary notes on B. One
+   lower-right hold on A must produce `[A, new, B]` with both original pages
+   and their ink intact. Check the new page ID against the saved order and
+   verify that page is open before the first model request. The answer must
+   appear there. Repeat from A and verify reuse of the same ID with no extra
+   page. Test last-page append separately.
+
+   Record the first failed step so the next developer can resume there. For continuity
    across an upgrade, create the disposable conversation on the previous firmware
    and retain its Buddy data. Add a user edit to the conversation. After the
    update, submit a follow-up and verify that it appears once on the same page
@@ -75,7 +78,7 @@ off-device. Neither check substitutes for installed feature acceptance.
 | Existing neighbor | On 3.29.2.1 a witnessed forward turn in a two-page notebook updated its saved page UUID. The pointer persisted after exit to **My files**. The SDK's [Next contract](../../src/navigation.rs) requires an existing adjacent target. |
 | Stock last-page creation | On December 9, two stock swipes from a one-page notebook on 3.29.2.1 left page 2 visibly open. The saved order added exactly one adjacent UUID. The saved selection and index agreed, the original ink digest matched, and the new Blank page had a regular 424-byte scene. In an off-tablet check, Buddy recognized the original saved scene as ink, refused it as a blank destination, and accepted the adjacent saved scene as blank. [Buddy scene parser](https://github.com/s116821/ReMarkableBuddies/blob/fb9b7c47b006c86a3939f5c4a8dafb60b80377dd/src/device/native_text.rs#L372-L385) |
 | Middle insertion | The signed 3.28.0.172 Buddy trial inserted and wrote one adjacent note page in an annotated PDF, preserving the five original pages. The new firmware has no qualified SDK middle-insertion result. |
-| Installed Buddy on 3.29.2.1 | The 3.28 preview refused this firmware before transfer. On December 10, the signed `0.83.0_pre1-r0` preview installed on an RM2 and the stock Reader service reported ready. The remaining tablet test starts with one lower-right hold on a one-page handwritten question. On release, the adjacent conversation should open before the model call and display the answer based on the source page’s saved ink. [Packaged build and integration](https://github.com/s116821/ReMarkableBuddies/actions/runs/48610307073) |
+| Installed Buddy on 3.29.2.1 | The 3.28 package refused this firmware before transfer. The signed [pre1 preview](https://github.com/s116821/ReMarkableBuddies/actions/runs/48610307073) started successfully. On [pre3](https://github.com/s116821/ReMarkableBuddies/actions/runs/48965885312), the service received the hold on page 1 and stopped at the unbound neighbor before navigation or a model call. The [updated Buddy logic](https://github.com/s116821/ReMarkableBuddies/pull/527) recognizes the new order when supplied. The [stock swipe](https://github.com/s116821/ReMarkableBuddies/blob/50e2e3c38081c23f87910f8ca412b0ce5a7038ff/src/device/stock_notebook.rs#L219-L231) can only append at the end. The missing step is invoking Add page from the running app. |
 
 The 3.29 port exposed two checks in Buddy’s own code.
 
