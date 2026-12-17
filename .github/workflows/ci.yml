@@ -117,7 +117,7 @@ jobs:
           RESIDENT_WIRE_VECTORS: ${{ runner.temp }}/resident-vectors
         run: |
           sudo apt-get update
-          sudo apt-get install -y qt6-base-dev qt6-base-private-dev qt6-declarative-dev
+          sudo apt-get install -y qt6-base-dev qt6-base-private-dev qt6-declarative-dev qml6-module-qtquick qml6-module-qtqml-workerscript
           cargo +1.98.1 test --locked --offline --features native-adapter --test resident_wire_vectors -- --ignored
           RESIDENT_TEST_OUTPUT="$RUNNER_TEMP/resident-wire" sh native/resident/wire_test.sh
           RESIDENT_TEST_OUTPUT="$RUNNER_TEMP/resident-endpoint" sh native/resident/endpoint_test.sh

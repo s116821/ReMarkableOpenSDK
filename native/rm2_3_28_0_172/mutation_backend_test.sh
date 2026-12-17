@@ -27,7 +27,7 @@ ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -O1 -g -fPIC -pthread $sanitize \
     "$out"/moc_*.cpp "$root/qt_qml_creation_bridge.cpp" \
     $(pkg-config --cflags --libs Qt6Network Qt6Qml Qt6Gui Qt6Quick) -ldl -o "$out/fixture"
 sha256sum "$root/mutation_backend"* "$root/resident_mutation.cpp" "$root/reader_selected_view_fixture.cpp" \
-    "$root/reader_joined_creation_witness_fixture.cpp" "$root"/*.h "$root/../resident"/*.h \
+    "$root/reader_joined_creation_witness_fixture.cpp" "$root"/*.h "$root/../resident"/*.h "$root/../qt_editor/focused_submission.h" \
     "$out"/moc_*.cpp "$out"/*.moc > "$out/inputs.sha256"
 sha256sum "$out/fixture" > "$out/artifacts.sha256"
 if [ -n "${QT_PROBE_SDK_ENV:-}" ]; then
@@ -35,6 +35,9 @@ if [ -n "${QT_PROBE_SDK_ENV:-}" ]; then
         -E LANG=C.UTF-8 -E QT_QPA_PLATFORM=offscreen -E QT_QUICK_BACKEND=software \
         -E QT_PLUGIN_PATH="$SDKTARGETSYSROOT/usr/lib/plugins" "$out/fixture"
 else
+    ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+        QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+        timeout --kill-after=1s 60s "$out/fixture" --focused-editor
     BUDDY_EDITOR_TEST_APP="$out/fixture" BUDDY_EDITOR_OUTPUT="$out/editor" sh "$root/../qt_editor/build.sh"
     ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
         QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_PLUGIN_PATH="$out/editor${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}" \

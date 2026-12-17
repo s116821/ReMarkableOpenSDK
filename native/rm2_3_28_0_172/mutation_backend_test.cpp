@@ -2,6 +2,7 @@
 #include "mutation_backend.h"
 #include "../resident/activation.h"
 #include "../resident/editor_insertion.h"
+#include "../qt_editor/focused_submission.h"
 #define READER_JOINED_CREATION_OWNED_CLASSES_ONLY
 #include "reader_joined_creation_witness_fixture.cpp"
 #define READER_SELECTED_VIEW_WITH_CREATION_WITNESS
@@ -63,6 +64,73 @@ void prepareEditor(EditorView &view, Library &library, xofm::libs::library::Docu
         emit view.document.pageCountChanged();
         emit view.document.pageMapChanged();
     };
+}
+
+void focusedEditor() {
+    using Editor = resident::FocusedSubmission;
+    QQmlEngine engine;
+    QQmlComponent component(&engine);
+    component.setData("import QtQuick\nTextEdit { width: 300; height: 220; textFormat: TextEdit.PlainText }", QUrl());
+    if (component.isError()) qFatal("%s", qPrintable(component.errorString()));
+    QQuickWindow window;
+    std::unique_ptr<QObject> owner(component.create());
+    auto *field = qobject_cast<QQuickItem *>(owner.get());
+    check(field, "create Qt Quick TextEdit");
+    field->setParentItem(window.contentItem());
+    window.show();
+    window.requestActivate();
+    field->forceActiveFocus();
+    until([&] { return QGuiApplication::focusObject() == field; }, "text field focus");
+
+    const QString before = QStringLiteral("Title\n\n"), after = QStringLiteral("Q: 24 / 6\nA: 4");
+    const QString draft = QStringLiteral(" double\u00a0that \U0001F642\n");
+    field->setProperty("text", before + after);
+    field->setProperty("cursorPosition", int(before.size()));
+    int calls = 0;
+    bool current = true;
+    Editor::Draft last;
+    Editor editor(*field, {before, after, QKeyCombination(Qt::ControlModifier, Qt::Key_Return),
+                           QStringLiteral("\n"), [&] { return current; }},
+                  [&](Editor::Draft d) { ++calls; last = std::move(d); });
+    const auto commit = [&](const QString &text) {
+        QInputMethodEvent event;
+        event.setCommitString(text);
+        QCoreApplication::sendEvent(field, &event);
+    };
+    const auto key = [&] {
+        QKeyEvent event(QEvent::KeyPress, Qt::Key_Return, Qt::ControlModifier);
+        QCoreApplication::sendEvent(&window, &event);
+    };
+    const auto value = [&] { return field->property("text").toString(); };
+    commit(draft);
+    check(!calls, "ordinary text does not submit");
+    key();
+    const auto first = last.operation;
+    key();
+    check(calls == 1 && !first.isNull() && last.text == draft, "one exact keyboard draft above history");
+    check(editor.acknowledge(QUuid::createUuid(), true) == Editor::Result::Preserved,
+          "a foreign acknowledgement cannot consume the operation");
+    check(editor.acknowledge(first, true) == Editor::Result::Cleared && value() == before + after,
+          "Qt removes only the retained insertion and restores the caret");
+    commit("again");
+    commit("\n");
+    check(calls == 2 && last.text == "again" && last.operation != first, "explicit input method submit");
+    check(editor.acknowledge(last.operation, false) == Editor::Result::Preserved &&
+          value() == before + "again" + after, "cancel leaves the draft available");
+    current = false;
+    key();
+    check(calls == 2, "expired visit cannot submit");
+    current = true;
+    field->setProperty("text", before + "again" + after);
+    field->setProperty("cursorPosition", int(before.size() + 5));
+    key();
+    commit("!");
+    check(calls == 3 && editor.acknowledge(last.operation, true) == Editor::Result::Preserved &&
+          value() == before + "again!" + after, "preserve intervening typing");
+    check(editor.acknowledge(last.operation, true) == Editor::Result::Preserved &&
+          value() == before + "again!" + after, "late duplicate cannot remove text");
+    key();
+    check(calls == 3, "a retained but uncleared draft requires reconciliation");
 }
 
 int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config &config) {
@@ -202,6 +270,11 @@ void hostedEditor(const QString &root, const resident::Frame &original, int sour
 }
 int main(int argc,char **argv){
     QGuiApplication app(argc,argv);
+    if (app.arguments().contains("--focused-editor")) {
+        focusedEditor();
+        std::printf("focused editor: %u checks PASS\n", checks);
+        return 0;
+    }
     registerSelectedViewFixture();
     qRegisterMetaType<entry::Id>("entry::Id");
     QMetaType::registerConverter<entry::Id, QString>([](const entry::Id &id) { return id.text; });
