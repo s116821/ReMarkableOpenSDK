@@ -147,6 +147,36 @@ The separate Buddy service cannot use the editor’s Qt objects directly.
 The editor must host the endpoint. The signed 3.28 package and enabled
 firmware profiles are unchanged.
 
+#### Development plugin for an opted-in editor
+
+[Qt's generic plugin interface](https://doc.qt.io/qt-6/qgenericplugin.html)
+lets an application explicitly request an additional plugin at startup through
+[QGuiApplication](https://doc.qt.io/qt-6/qguiapplication.html#QGuiApplication).
+The [Reader plugin](../../native/qt_editor/plugin.cpp) uses the key
+`buddyeditor`. Its specification is the absolute path of the supervising
+parent's private, single-use admission directory. The parent must verify the
+approved package, editor, device and firmware before starting the application.
+The plugin checks the executing image, its own library, the Qt version and the
+parent's admission before publishing the local socket. A failed admission
+leaves the application running without a Reader endpoint.
+
+Use the RM2 Qt 6.10.3 SDK on Linux. Set `QT_PROBE_SDK_ENV` to its environment
+setup file and `BUDDY_EDITOR_OUTPUT` to a fresh output directory. Run
+`sh native/qt_editor/build.sh` from the repository root. The build emits
+`generic/libbuddyeditor.so`, `profile.json` and `SHA256SUMS`. These are
+development inputs for a signed consumer package. The hosted check builds
+a separate plugin bound to its own Qt application.
+
+The authenticated parent can request source capture, a visual check,
+observation, insertion and reconciliation. A lost or indeterminate edit
+prevents a second insertion while reads remain available. The parent still
+owns the durable operation journal and verification of actual selection.
+
+A normal application start without the plugin request creates no endpoint.
+This build changes no startup configuration. A physical 3.29.2.1 run through
+the packaged application is still required to confirm startup, page creation,
+selection, writing and recovery.
+
 ### Firmware and library measurements
 
 The November 25, 2026 readback compared the running stock UI on an RM2 with the

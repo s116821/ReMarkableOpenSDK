@@ -3,6 +3,7 @@ set -eu
 out=${MUTATION_BACKEND_OUTPUT:?fresh output directory required}
 test ! -e "$out"
 mkdir -p "$out"
+out=$(CDPATH= cd -- "$out" && pwd)
 if [ -n "${QT_PROBE_SDK_ENV:-}" ]; then
     . "$QT_PROBE_SDK_ENV"
     moc="$OECORE_NATIVE_SYSROOT/usr/libexec/moc"
@@ -34,6 +35,8 @@ if [ -n "${QT_PROBE_SDK_ENV:-}" ]; then
         -E LANG=C.UTF-8 -E QT_QPA_PLATFORM=offscreen -E QT_QUICK_BACKEND=software \
         -E QT_PLUGIN_PATH="$SDKTARGETSYSROOT/usr/lib/plugins" "$out/fixture"
 else
+    BUDDY_EDITOR_TEST_APP="$out/fixture" BUDDY_EDITOR_OUTPUT="$out/editor" sh "$root/../qt_editor/build.sh"
     ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
-        QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software timeout --kill-after=1s 60s "$out/fixture"
+        QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_PLUGIN_PATH="$out/editor${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}" \
+        timeout --kill-after=1s 60s "$out/fixture" --hosted-editor-plugin "$out/editor"
 fi
