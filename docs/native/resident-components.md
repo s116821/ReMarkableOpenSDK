@@ -174,9 +174,17 @@ prevents a second insertion while reads remain available. The parent still
 owns the durable operation journal and verification of actual selection.
 
 A normal application start without the plugin request creates no endpoint.
-This build changes no startup configuration. A physical 3.29.2.1 run through
-the packaged application is still required to confirm startup, page creation,
-selection, writing and recovery.
+This build changes no startup configuration. On 3.29.2.1 the signed Buddy
+preview started the editor and received a hold on a one-page notebook. Its
+first Observe returned `UnknownIdentity` before any insertion request.
+Page creation, selection, writing and recovery still need a physical result.
+
+If this happens after an update, check the supervised editor's `stderr.log`
+for `Buddy editor` at the time of the hold. For up to 64 refusals per process, the plugin records the failing
+stage, selection and order refusal codes, and the observation budget remaining
+in milliseconds. An empty code (`-`) means that observer supplied no reason.
+A refusal at this step tells us nothing about whether the insertion method
+itself works. Check the stage before changing that method or retrying a write.
 
 ### Firmware and library measurements
 

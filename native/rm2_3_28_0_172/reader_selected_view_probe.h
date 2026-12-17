@@ -34,6 +34,8 @@ struct Observation {
     bool creationJoinObserved = false;
     // Even an accepted snapshot establishes none of these authorities.
     bool nativeAuthority = false, renderAuthority = false, durableAuthority = false;
+    // Only a fixed stage label. A refusal still carries no document or page.
+    const char *refusalStage = "prepare";
 };
 
 // Synchronous research hook only. Borrowed objects, the actual native QVariant
@@ -324,10 +326,17 @@ public:
     }
     Observation run() {
         Observation r;
-        const auto refuse = [&] { Observation f; f.refusal = failure.isEmpty() ? QStringLiteral("relationship-refused") : failure; return f; };
+        const char *stage = "window";
+        const auto refuse = [&] {
+            Observation f;
+            f.refusalStage = stage;
+            f.refusal = failure.isEmpty() ? QStringLiteral("relationship-refused") : failure;
+            return f;
+        };
         if (!failure.isEmpty() || !live() || !retain(window) || !retain(root) || !retain(engine)) return refuse();
         if (!signal(app, "focusWindowChanged(QWindow*)") || !signal(window, "activeChanged()") ||
             !signal(window, "visibleChanged(bool)")) return refuse();
+        stage = "library";
         QPointer<QObject> creationLibrary;
         if (joinRequested) {
             if (!nativeClass(creationController, CreationControllerClass) ||
@@ -344,6 +353,7 @@ public:
         // excluded boundary before pruning, so later reveal/enable (even ABA)
         // invalidates the census. Nonvisual service/model subtrees cannot hold
         // a valid direct helper of an eligible visual Reader root.
+        stage = "discovery";
         struct Node { QPointer<QQuickItem> p; int depth; };
         QList<Node> nodes{{root.data(), 0}};
         QList<QPointer<QObject>> helpers, containers;
@@ -381,6 +391,7 @@ public:
             }
         }
         if (helpers.size() != 1 || containers.size() != 1) { no("anchor-ambiguity"); return refuse(); }
+        stage = "visual-owners";
         QPointer<QObject> helper = helpers.first();
         QPointer<QQuickItem> container = qobject_cast<QQuickItem *>(containers.first().data());
         QPointer<QQuickItem> reader = helper ? qobject_cast<QQuickItem *>(helper->parent()) : nullptr;
@@ -390,9 +401,11 @@ public:
         if (!lexical || lexical->objectForName(QStringLiteral("sceneView")) != device || !live()) {
             no("lexical-device-mismatch"); return refuse();
         }
+        stage = "reader-properties";
         if (!watchMany(reader, {"document", "currentPage", "currentPageId", "sceneController"}) ||
             !watchMany(helper, {"document"}) ||
             !watchMany(device, {"document", "sceneView", "nextSceneView", "previousSceneView", "page", "pageId", "controller", "status", "pageStatus", "isLoading", "pageError"})) return refuse();
+        stage = "scene";
         QPointer<QObject> document = object(reader, "document");
         QPointer<QObject> controller = object(reader, "sceneController");
         QPointer<QQuickItem> current = qobject_cast<QQuickItem *>(object(device, "sceneView"));
@@ -402,6 +415,7 @@ public:
         for (int depth = 0; sceneMeta && depth < 16; ++depth, sceneMeta = sceneMeta->superClass())
             if (qstrcmp(sceneMeta->className(), "SceneView") == 0) { nativeScene = true; break; }
         if (!nativeScene || !live()) { no("native-scene-type"); return refuse(); }
+        stage = "scene-properties";
         const QList<QPointer<QQuickItem>> visualOwners{reader, device, container, current};
         for (const auto &item : visualOwners)
             if (!item || !watchMany(item, {"parent", "visible", "enabled"}) || !signal(item, "windowChanged(QQuickWindow*)")) return refuse();
@@ -431,7 +445,9 @@ public:
             }
             return owners();
         };
+        stage = "scene-links";
         if (!relationship()) return refuse();
+        stage = "page-identity";
         QString deviceId, nativeId, controllerId;
         int devicePage = -1;
         if (!id(document, r.documentId) || !string(reader, "currentPageId", r.pageId) ||
@@ -446,6 +462,7 @@ public:
                 Q_RETURN_ARG(int, roundtrip), Q_ARG(QString, r.pageId)) || !live() || mapped != r.pageId || roundtrip != r.pageIndex) {
             no("page-map-refused"); return refuse();
         }
+        stage = "page-status";
         int active = -1, pageReady = -1, facadeStatus = -1, facadePageStatus = -1;
         if (!enumeration(current, "status", "Active", r.status, active) || !enumeration(current, "pageStatus", "Ready", r.pageStatus, pageReady) ||
             !boolean(device, "isLoading", r.loading) || !boolean(device, "pageError", r.pageError) ||
@@ -454,6 +471,7 @@ public:
             !boolean(current, "awaitingInitialTileSet", r.awaitingTiles) || !boolean(tiles, "pendingTiles", r.pendingTiles) ||
             !boolean(controller, "working", r.working)) return refuse();
         if (facadeStatus != r.status || facadePageStatus != r.pageStatus) return refuse();
+        stage = "library-lookup";
         if (joinRequested) {
             if (!relationship() || !creationController || !creationLibrary ||
                 object(creationController, "library") != creationLibrary || !live()) return refuse();
@@ -474,12 +492,14 @@ public:
             }
             r.creationJoinObserved = true;
         }
+        stage = "identity-recheck";
         QString finalId, finalPage;
         if (!id(document, finalId) || !string(reader, "currentPageId", finalPage) || finalId != r.documentId || finalPage != r.pageId ||
             !relationship() || !owners(false) || !live(false)) return refuse();
         r.observed = true; r.mapCoherent = true;
         r.ready = !r.loading && !r.pageError && !r.documentError && r.status == active && r.pageStatus == pageReady &&
             !r.awaitingTiles && !r.pendingTiles && !r.working;
+        stage = "ready";
         if (workerAction || sourceAction) {
             if (workerAction && sourceAction) { no("source-action-ambiguity"); return refuse(); }
             if (!joinRequested || !r.creationJoinObserved || !r.ready || !controller || !creationController || !live()) {
@@ -575,7 +595,11 @@ inline Observation observeCreationJoin(QQuickWindow *window,
         return detail::Sample(w, permit, remaining, controller, true, std::move(action), std::move(source)).run();
     }();
     // Include component/helper unwind in this mode's original cooperative cap.
-    if (elapsed.elapsed() >= budgetMs) return refuse("deadline");
+    if (elapsed.elapsed() >= budgetMs) {
+        auto late = refuse("deadline");
+        late.refusalStage = result.observed ? "unwind" : result.refusalStage;
+        return late;
+    }
     if (result.observed && (!controller || !contextLive())) return refuse("creation-preparation-refused");
     return result;
 }

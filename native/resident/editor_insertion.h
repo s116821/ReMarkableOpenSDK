@@ -6,8 +6,27 @@
 #include "../rm2_3_28_0_172/window_visual_capture.h"
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <unistd.h>
 
 namespace remarkable::resident {
+// GUI thread only, after publishing the refusal. Use only SDK labels here.
+// Limit the supervised editor log even if a client keeps requesting a read.
+inline void reportEditorRefusal(const char *stage, const char *selection = "-", const char *order = "-",
+                                int budget = 0, int remaining = 0) noexcept {
+    static unsigned reports = 0;
+    if (reports >= 64) return;
+    ++reports;
+    char line[256];
+    const int count = std::snprintf(line, sizeof line,
+        "Buddy editor refused: stage=%s selection=%s order=%s budget_ms=%d remaining_ms=%d\n",
+        stage, selection, order, budget, remaining);
+    if (count > 0 && count < int(sizeof line)) {
+        const auto ignored = ::write(STDERR_FILENO, line, size_t(count));
+        (void)ignored;
+    }
+}
+
 class EditorInsertion final : public QObject {
 public:
     using Clock = std::chrono::steady_clock;
@@ -57,7 +76,12 @@ public:
         // each read. Do not carry a borrowed document through the callback.
         const QPointer<QQuickWindow> window(qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow()));
         const QPointer<QQmlEngine> engine = window ? qmlEngine(window) : nullptr;
-        if (!window || !engine || !permit) return reject(3);
+        if (!window || !engine || !permit) {
+            const char *stage = !window ? "focus-window" : !engine ? "qml-engine" : "permission";
+            reject(3);
+            reportEditorRefusal(stage);
+            return true;
+        }
         // The host's permission check may itself replace the active view.
         permit = [window, engine, allowed = std::move(permit)] {
             return allowed() && window && engine && !QCoreApplication::closingDown() &&
@@ -91,7 +115,8 @@ public:
             return self && peer && lease->active() && permit() && self && peer && lease->active();
         };
         rm2_3_28_0_172::OrderObservation order;
-        const auto sample = view.read(live, remainingMs(lease->deadline()),
+        const int budget = remainingMs(lease->deadline());
+        const auto sample = view.read(live, budget,
             [&](QObject *, QObject *document, QObject *, const QVariant &id,
                 const reader_selected::Observation &selected, const Permit &guard) {
                 order = rm2_3_28_0_172::observeOrder(engine, document, id, selected, guard);
@@ -99,7 +124,17 @@ public:
         // observeOrder checks permission under the selection guard. Calling
         // host code after that guard expires could change the selected page.
         if (!sample.observed || !sample.creationJoinObserved || !order.observed ||
-            !self || !peer || !peer->admits(lease)) return reject(3);
+            !self || !peer || !peer->admits(lease)) {
+            // Local diagnostics only. Both observers supply fixed refusal codes.
+            // Keep the wire rejection and never log page data or object identities.
+            const char *stage = !sample.observed ? sample.refusalStage :
+                !sample.creationJoinObserved ? "document-join" : !order.observed ? "order" : "lease";
+            const int remaining = remainingMs(lease->deadline());
+            reject(3);
+            reportEditorRefusal(stage, sample.refusal.isEmpty() ? "-" : qPrintable(sample.refusal),
+                                order.refusal.isEmpty() ? "-" : qPrintable(order.refusal), budget, remaining);
+            return true;
+        }
         peer->finish(lease, rm2_3_28_0_172::observationReply(frame, std::move(order.facts)));
         return true;
     }

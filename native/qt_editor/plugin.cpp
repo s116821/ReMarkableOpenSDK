@@ -13,23 +13,25 @@ class EditorSession final : public QObject {
     std::unique_ptr<EditorInsertion> edit_;
 
     void dispatch(Endpoint::Lease lease) {
-        const auto reject = [&](quint8 reason) {
+        const auto reject = [&](quint8 reason, const char *stage) {
             Frame reply;
             reply.kind = 3;
             reply.rejection = reason;
             endpoint_.finish(lease, std::move(reply));
+            reportEditorRefusal(stage);
         };
-        if (!admission_->directoryCurrent() || !endpoint_.admits(lease)) return reject(3);
+        if (!admission_->directoryCurrent()) return reject(3, "session-directory");
+        if (!endpoint_.admits(lease)) return reject(3, "peer");
         const auto allowed = [host = QPointer<EditorSession>(this)] {
             return host && !QCoreApplication::closingDown();
         };
         if (lease->request().kind == 1) {
-            if (edit_ && edit_->unresolved()) return reject(4);
+            if (edit_ && edit_->unresolved()) return reject(4, "unresolved-edit");
             edit_ = std::make_unique<EditorInsertion>();
-            if (!edit_->handleActive(endpoint_, lease, allowed)) reject(3);
+            if (!edit_->handleActive(endpoint_, lease, allowed)) reject(3, "request-start");
         } else {
             EditorInsertion read;
-            if (!read.handleActive(endpoint_, lease, allowed)) reject(3);
+            if (!read.handleActive(endpoint_, lease, allowed)) reject(3, "request-start");
         }
     }
 
