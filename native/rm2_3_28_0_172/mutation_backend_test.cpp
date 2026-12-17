@@ -196,6 +196,8 @@ void hostedEditor(const QString &root, const resident::Frame &original, int sour
     editor.closeWriteChannel();
     check(editor.waitForFinished(5000) && editor.exitStatus() == QProcess::NormalExit &&
           editor.exitCode() == 0, "owned editor exits after one insertion");
+    struct stat leftover{};
+    check(::lstat(socketName.constData(), &leftover) != 0 && errno == ENOENT, "editor retired its socket");
 }
 }
 int main(int argc,char **argv){
@@ -304,7 +306,7 @@ int main(int argc,char **argv){
                       reconciled.facts.order == expected && controller.calls == 1,
                       "Reconcile finds the target without submitting again");
             } else if (mode == "editor-other-id") {
-                check(reply.kind == 4, "other inserted ID stays indeterminate");
+                check(reply.kind == 4 && job->unresolved(), "other inserted ID keeps the edit unsettled");
             } else {
                 check(reply.kind == 3 && view->document.pages == config->request.expectedPages,
                       "missing host permission refuses without changing the document");
