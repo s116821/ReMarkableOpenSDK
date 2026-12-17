@@ -595,7 +595,11 @@ inline Observation observeCreationJoin(QQuickWindow *window,
         return detail::Sample(w, permit, remaining, controller, true, std::move(action), std::move(source)).run();
     }();
     // Include component/helper unwind in this mode's original cooperative cap.
-    if (elapsed.elapsed() >= budgetMs) return refuse("deadline");
+    if (elapsed.elapsed() >= budgetMs) {
+        auto late = refuse("deadline");
+        late.refusalStage = result.observed ? "unwind" : result.refusalStage;
+        return late;
+    }
     if (result.observed && (!controller || !contextLive())) return refuse("creation-preparation-refused");
     return result;
 }

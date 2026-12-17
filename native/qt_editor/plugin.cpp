@@ -14,11 +14,11 @@ class EditorSession final : public QObject {
 
     void dispatch(Endpoint::Lease lease) {
         const auto reject = [&](quint8 reason, const char *stage) {
-            std::fprintf(stderr, "Buddy editor refused: %s\n", stage);
             Frame reply;
             reply.kind = 3;
             reply.rejection = reason;
             endpoint_.finish(lease, std::move(reply));
+            reportEditorRefusal(stage);
         };
         if (!admission_->directoryCurrent()) return reject(3, "session-directory");
         if (!endpoint_.admits(lease)) return reject(3, "peer");

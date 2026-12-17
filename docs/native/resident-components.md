@@ -180,7 +180,7 @@ first Observe returned `UnknownIdentity` before any insertion request.
 Page creation, selection, writing and recovery still need a physical result.
 
 If this happens after an update, check the supervised editor's `stderr.log`
-for `Buddy editor` at the time of the hold. The plugin records the failing
+for `Buddy editor` at the time of the hold. For up to 64 refusals per process, the plugin records the failing
 stage, selection and order refusal codes, and the observation budget remaining
 in milliseconds. An empty code (`-`) means that observer supplied no reason.
 A refusal at this step tells us nothing about whether the insertion method
