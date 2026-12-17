@@ -102,7 +102,12 @@ public:
                 const reader_selected::Observation &source, const Permit &guard) {
                 if (submitted || !live()) return;
                 submitted = true;
-                const Permit authorized = [&] { return guard && guard() && live(); };
+                // A document getter can run host code before the final call.
+                // Check the original peer after that code returns, even if Qt
+                // has not delivered a disconnect event yet.
+                const Permit authorized = [&] {
+                    return guard && guard() && live() && peer->admits(lease);
+                };
                 witness->submit(controller, document, id, source, request, authorized, remaining());
             });
         if (witness && submitted && !before.observed) witness->cancel(QStringLiteral("source-lost"));
