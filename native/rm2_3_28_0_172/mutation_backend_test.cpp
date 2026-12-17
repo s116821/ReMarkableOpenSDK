@@ -162,7 +162,11 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
         text.setCommitString(QStringLiteral("double that"));
         QCoreApplication::sendEvent(field, &text);
         QKeyEvent send(QEvent::KeyPress, Qt::Key_Return, Qt::ControlModifier);
+        check(field->property("text").toString() == "Title\n\ndouble thatA: 4", "typed above history");
         QCoreApplication::sendEvent(&view.window, &send);
+        check(field->property("text").toString() == "Title\n\ndouble thatA: 4", "listener consumed shortcut");
+        std::puts("action-delivered");
+        std::fflush(stdout);
     });
     std::puts("editor-ready");
     std::fflush(stdout);
@@ -301,10 +305,18 @@ void hostedEditor(const QString &root, const resident::Frame &original, int sour
         output += editor.readAllStandardOutput();
         if (editor.state() == QProcess::NotRunning || peer.bytesAvailable())
             qFatal("editor did not arm: %s", output.constData());
-        return output.contains("Buddy editor accepted the page subscription");
+        if (output.contains("field pending")) qFatal("missing field: %s", output.constData());
+        return output.contains("Buddy editor accepted the page subscription (field attached)");
     }, "wait for selected page subscription", 5000);
     check(editor.write("S", 1) == 1, "send one test action");
-    const auto submitted = receive(peer, 6000);
+    until([&] {
+        output += editor.readAllStandardOutput();
+        if (editor.state() == QProcess::NotRunning || peer.state() != QLocalSocket::ConnectedState ||
+            (output.contains("action-delivered") && output.contains("draft-scene")))
+            qFatal("editor action: %s", output.constData());
+        return bool(peer.bytesAvailable());
+    }, "editor received action but no draft arrived", 6000);
+    const auto submitted = receive(peer);
     check(submitted.kind == 12 && submitted.draft.text == "double that" &&
           resident::validId(submitted.draft.id) && submitted.requestDigest == resident::fingerprint(wait),
           "selected editor delivers one correlated draft");

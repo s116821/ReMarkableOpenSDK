@@ -76,7 +76,7 @@ private:
         const bool invoked = QMetaObject::invokeMethod(field_, "remove", Qt::DirectConnection,
                                                        Q_ARG(int, start), Q_ARG(int, end));
         if (!invoked) return Result::Preserved;
-        if (!self || !ready() || !caretAt(start) || plainText() != binding_.before + binding_.after || !guard())
+        if (!self || !ready() || !caretAt(start) || plainText() != binding_.before + binding_.after)
             return Result::Unknown;
         retained_ = false;
         return Result::Cleared;

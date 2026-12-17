@@ -30,12 +30,13 @@ class SelectedDraft final : public QObject, public std::enable_shared_from_this<
     }
     void onSelected(QQuickItem *item, const FocusedSubmission::Action &action) {
         if (!item || item != field_ || !live()) return;
-        reader_selected::observeCreationJoin(window_, [this] { return live(); },
+        const auto sample = reader_selected::observeCreationJoin(window_, [this] { return live(); },
             reader_selected::MaxObservationMs, {},
             [&](QObject *, QObject *, QObject *, const QVariant &,
                 const reader_selected::Observation &page, const std::function<bool()> &guard) {
                 if (matches(page) && guard() && field_ == item) action(guard);
             }, item);
+        if (!sample.observed) reportEditorRefusal("draft-scene");
     }
     bool matches(const reader_selected::Observation &sample) const {
         const auto &facts = wait_->request().facts;
@@ -71,10 +72,14 @@ class SelectedDraft final : public QObject, public std::enable_shared_from_this<
                 self->onSelected(item, action);
             }
         };
-        onSelected(item, [&](const FocusedSubmission::Guard &guard) {
+        onSelected(item, [&](const FocusedSubmission::Guard &) {
+            // TextEdit can create its textDocument wrapper on first access. That
+            // changes Qt's event generation. Attaching the filter grants no edit
+            // authority. Capture and clear each join the selected scene afresh.
             auto candidate = std::make_shared<FocusedSubmission>(*item, std::move(binding),
                                                                  std::move(publish), std::move(scoped));
-            if (item && field_ == item && guard()) listener_ = std::move(candidate);
+            if (item && field_ == item && live() && window_->activeFocusItem() == item)
+                listener_ = std::move(candidate);
         });
     }
 
@@ -121,7 +126,7 @@ public:
         connect(window_, &QObject::destroyed, this, &SelectedDraft::expire);
         connect(window_, &QQuickWindow::activeFocusItemChanged, this, &SelectedDraft::focusChanged);
         focusChanged();
-        qInfo("Buddy editor accepted the page subscription");
+        qInfo("Buddy editor accepted the page subscription (field %s)", listener_ ? "attached" : "pending");
         return true;
     }
     const Frame &subscription() const { return wait_->request(); }
@@ -135,8 +140,17 @@ public:
         ack_ = lease;
         const auto id = QUuid::fromRfc4122(issued_);
         issued_.clear();
-        const auto outcome = listener_ ? listener_->acknowledge(id, lease->request().draft.retained)
-                                       : FocusedSubmission::Result::Preserved;
+        using Result = FocusedSubmission::Result;
+        auto outcome = listener_ ? listener_->acknowledge(id, lease->request().draft.retained)
+                                 : Result::Preserved;
+        if (outcome == Result::Cleared) {
+            // Removing text can legitimately invalidate the pre-edit epoch.
+            // Verify ownership again with a fresh sample after it unwinds.
+            outcome = Result::Unknown;
+            onSelected(field_, [&](const FocusedSubmission::Guard &guard) {
+                if (guard()) outcome = Result::Cleared;
+            });
+        }
         expired_ = true;
         Frame reply;
         reply.kind = outcome == FocusedSubmission::Result::Cleared ? 14 :
