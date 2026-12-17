@@ -198,6 +198,50 @@ impl SelectAdjacent {
     }
 }
 
+/// Saved conversation context and the deliberate action that submits a draft.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DraftBinding {
+    pub page: PageKey,
+    pub key_combination: u32,
+    pub commit: String,
+    pub before: String,
+    pub after: String,
+}
+impl DraftBinding {
+    fn validate(&self) -> Result<()> {
+        if self.key_combination > i32::MAX as u32
+            || (self.key_combination == 0 && self.commit.is_empty())
+            || self.before.is_empty()
+            || [&self.commit, &self.before, &self.after]
+                .iter()
+                .any(|text| text.contains('\0'))
+        {
+            return Err(ProtocolError::Malformed);
+        }
+        if self.commit.len() > 32 || self.before.len().saturating_add(self.after.len()) > 60_000 {
+            return Err(ProtocolError::TooLarge);
+        }
+        Ok(())
+    }
+}
+impl std::fmt::Debug for DraftBinding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DraftBinding")
+            .field("page", &self.page)
+            .field("key_combination", &self.key_combination)
+            .finish_non_exhaustive()
+    }
+}
+fn validate_submitted_draft(revision: u32, text: &str) -> Result<()> {
+    if revision > i32::MAX as u32 || text.contains('\0') || text.trim().is_empty() {
+        return Err(ProtocolError::Malformed);
+    }
+    if text.len() > 4096 {
+        return Err(ProtocolError::TooLarge);
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     /// Explicit development ordinary Reader close. Not save completion.
@@ -222,6 +266,11 @@ pub enum Command {
     /// Read-only correspondence for the exact original present-target request.
     /// Presence/current selection cannot settle an uncertain effect.
     ReconcileSelection(SelectAdjacent),
+    WaitForDraft(DraftBinding),
+    AcknowledgeDraft {
+        draft: OperationId,
+        retained: bool,
+    },
 }
 impl Command {
     pub fn is_effectful(&self) -> bool {
@@ -229,7 +278,12 @@ impl Command {
         if matches!(self, Self::CloseOrdinary(_) | Self::ReopenFixture(_)) {
             return true;
         }
-        matches!(self, Self::InsertAfter(_) | Self::SelectAdjacent(_))
+        matches!(
+            self,
+            Self::InsertAfter(_)
+                | Self::SelectAdjacent(_)
+                | Self::AcknowledgeDraft { retained: true, .. }
+        )
     }
 }
 
@@ -242,7 +296,7 @@ pub enum Rejection {
     Capacity,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Reply {
     #[cfg(feature = "development-native-close")]
     OrdinaryCloseDispatched,
@@ -271,6 +325,67 @@ pub enum Reply {
         current: ReaderFacts,
         target_present: bool,
     },
+    DraftSubmitted {
+        draft: OperationId,
+        revision: u32,
+        text: String,
+    },
+    DraftPreserved,
+    DraftCleared,
+}
+
+impl std::fmt::Debug for Reply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            #[cfg(feature = "development-native-close")]
+            Self::OrdinaryCloseDispatched => f.write_str("OrdinaryCloseDispatched"),
+            #[cfg(feature = "development-native-close")]
+            Self::FixtureReopenDispatched => f.write_str("FixtureReopenDispatched"),
+            #[cfg(feature = "development-native-close")]
+            Self::ClosedObserved => f.write_str("ClosedObserved"),
+            Self::Observed(facts) => f.debug_tuple("Observed").field(facts).finish(),
+            Self::Captured(capture) => f.debug_tuple("Captured").field(capture).finish(),
+            Self::VisualCaptured(capture) => {
+                f.debug_tuple("VisualCaptured").field(capture).finish()
+            }
+            Self::InsertionObserved {
+                target,
+                after_order,
+            } => f
+                .debug_struct("InsertionObserved")
+                .field("target", target)
+                .field("after_order", after_order)
+                .finish(),
+            Self::Reconciled {
+                current,
+                target_present,
+            } => f
+                .debug_struct("Reconciled")
+                .field("current", current)
+                .field("target_present", target_present)
+                .finish(),
+            Self::Rejected(reason) => f.debug_tuple("Rejected").field(reason).finish(),
+            Self::Indeterminate => f.write_str("Indeterminate"),
+            Self::TargetObserved(facts) => f.debug_tuple("TargetObserved").field(facts).finish(),
+            Self::SelectionReconciled {
+                current,
+                target_present,
+            } => f
+                .debug_struct("SelectionReconciled")
+                .field("current", current)
+                .field("target_present", target_present)
+                .finish(),
+            Self::DraftSubmitted {
+                draft, revision, ..
+            } => f
+                .debug_struct("DraftSubmitted")
+                .field("draft", draft)
+                .field("revision", revision)
+                .finish_non_exhaustive(),
+            Self::DraftPreserved => f.write_str("DraftPreserved"),
+            Self::DraftCleared => f.write_str("DraftCleared"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -396,6 +511,20 @@ impl Frame {
         {
             return Err(ProtocolError::UnsupportedVersion);
         }
+        if revision < 4
+            && matches!(
+                &self.message,
+                Message::Request(Command::WaitForDraft(_) | Command::AcknowledgeDraft { .. })
+                    | Message::Response {
+                        reply: Reply::DraftSubmitted { .. }
+                            | Reply::DraftPreserved
+                            | Reply::DraftCleared,
+                        ..
+                    }
+            )
+        {
+            return Err(ProtocolError::UnsupportedVersion);
+        }
         self.scope.runtime.validate()?;
         if matches!(self.message, Message::Hello) != self.scope.server_nonce.is_none() {
             return Err(ProtocolError::InvalidIdentity);
@@ -480,6 +609,20 @@ impl Frame {
                         });
                         w.facts(&value.expected);
                         w.uuid(value.target);
+                    }
+                    Command::WaitForDraft(binding) => {
+                        binding.validate()?;
+                        w.u8(10);
+                        w.page(binding.page);
+                        w.u32(binding.key_combination);
+                        w.text(&binding.commit);
+                        w.text(&binding.before);
+                        w.text(&binding.after);
+                    }
+                    Command::AcknowledgeDraft { draft, retained } => {
+                        w.u8(11);
+                        w.uuid(draft.0);
+                        w.u8(u8::from(*retained));
                     }
                 }
             }
@@ -580,6 +723,19 @@ impl Frame {
                         w.facts(current);
                         w.u8(u8::from(*target_present));
                     }
+                    Reply::DraftSubmitted {
+                        draft,
+                        revision,
+                        text,
+                    } => {
+                        validate_submitted_draft(*revision, text)?;
+                        w.u8(12);
+                        w.uuid(draft.0);
+                        w.u32(*revision);
+                        w.text(text);
+                    }
+                    Reply::DraftPreserved => w.u8(13),
+                    Reply::DraftCleared => w.u8(14),
                 }
             }
         }
@@ -647,6 +803,25 @@ impl Frame {
                 9 if revision >= 4 => Command::ReopenFixture(r.facts()?),
                 #[cfg(feature = "development-native-close")]
                 8 if revision >= 4 => Command::ObserveClosed,
+                10 if revision >= 4 => {
+                    let binding = DraftBinding {
+                        page: r.page()?,
+                        key_combination: r.u32()?,
+                        commit: r.text(32)?,
+                        before: r.text(60_000)?,
+                        after: r.text(60_000)?,
+                    };
+                    binding.validate()?;
+                    Command::WaitForDraft(binding)
+                }
+                11 if revision >= 4 => Command::AcknowledgeDraft {
+                    draft: OperationId(r.uuid()?),
+                    retained: match r.u8()? {
+                        0 => false,
+                        1 => true,
+                        _ => return Err(ProtocolError::Malformed),
+                    },
+                },
                 0 => Command::Observe,
                 6 if revision >= 4 => Command::CaptureVisual,
                 5 if revision >= 3 => {
@@ -694,6 +869,19 @@ impl Frame {
                     11 if revision >= 4 => Reply::FixtureReopenDispatched,
                     #[cfg(feature = "development-native-close")]
                     10 if revision >= 4 => Reply::ClosedObserved,
+                    12 if revision >= 4 => {
+                        let draft = OperationId(r.uuid()?);
+                        let revision = r.u32()?;
+                        let text = r.text(4096)?;
+                        validate_submitted_draft(revision, &text)?;
+                        Reply::DraftSubmitted {
+                            draft,
+                            revision,
+                            text,
+                        }
+                    }
+                    13 if revision >= 4 => Reply::DraftPreserved,
+                    14 if revision >= 4 => Reply::DraftCleared,
                     0 => Reply::Observed(r.facts()?),
                     8 if revision >= 4 => {
                         let dimensions = [r.u32()?, r.u32()?];
@@ -839,6 +1027,10 @@ impl Writer {
             self.uuid(*id);
         }
     }
+    fn text(&mut self, value: &str) {
+        self.u16(value.len() as u16);
+        self.0.extend(value.as_bytes());
+    }
     fn facts(&mut self, v: &ReaderFacts) {
         self.page(v.page);
         self.order(&v.order);
@@ -887,6 +1079,19 @@ impl Reader<'_> {
         let order: Vec<_> = (0..count).map(|_| self.uuid()).collect::<Result<_>>()?;
         validate_order(&order)?;
         Ok(order)
+    }
+    fn text(&mut self, max_bytes: usize) -> Result<String> {
+        let len = usize::from(self.u16()?);
+        if len > max_bytes {
+            return Err(ProtocolError::TooLarge);
+        }
+        let (bytes, remaining) = self
+            .0
+            .split_at_checked(len)
+            .ok_or(ProtocolError::Malformed)?;
+        let text = std::str::from_utf8(bytes).map_err(|_| ProtocolError::Malformed)?;
+        self.0 = remaining;
+        Ok(text.to_owned())
     }
     fn facts(&mut self) -> Result<ReaderFacts> {
         ReaderFacts::new(self.page()?, self.order()?)
@@ -967,6 +1172,7 @@ pub struct Session {
     closed: bool,
     sequence: u64,
     pending: Option<(Frame, [u8; 32])>,
+    offered_draft: Option<OperationId>,
     terminal_loss: LostRequest,
 }
 impl Session {
@@ -982,6 +1188,7 @@ impl Session {
             closed: false,
             sequence: 0,
             pending: None,
+            offered_draft: None,
             terminal_loss: LostRequest::NoPendingMutation,
         })
     }
@@ -1030,6 +1237,12 @@ impl Session {
             result => result?,
         };
         let digest = frame.fingerprint()?;
+        if matches!(
+            &frame.message,
+            Message::Request(Command::AcknowledgeDraft { .. })
+        ) {
+            self.offered_draft = None;
+        }
         self.sequence = frame.sequence;
         self.pending = Some((frame.clone(), digest));
         Ok(frame)
@@ -1043,6 +1256,15 @@ impl Session {
         if self.pending.is_some() {
             return Err(ProtocolError::Busy);
         }
+        match &command {
+            Command::WaitForDraft(_) if self.offered_draft.is_some() => {
+                return Err(ProtocolError::Busy);
+            }
+            Command::AcknowledgeDraft { draft, .. } if self.offered_draft != Some(*draft) => {
+                return Err(ProtocolError::WrongResponse);
+            }
+            _ => {}
+        }
         let Some(sequence) = self.sequence.checked_add(1) else {
             return Err(ProtocolError::SequenceExhausted);
         };
@@ -1054,6 +1276,12 @@ impl Session {
         };
         frame.encode()?;
         Ok(frame)
+    }
+    #[cfg(target_os = "linux")]
+    fn waiting_for_draft(&self) -> bool {
+        self.pending.as_ref().is_some_and(|(frame, _)| {
+            matches!(&frame.message, Message::Request(Command::WaitForDraft(_)))
+        })
     }
     /// A mismatch retains pending ambiguity; it cannot consume the operation.
     pub fn complete(&mut self, frame: &Frame) -> Result<Reply> {
@@ -1134,6 +1362,19 @@ impl Session {
                 current.page.document == value.expected.page.document
                     && *target_present == current.order.contains(&value.target)
             }
+            (Command::WaitForDraft(_), Reply::DraftSubmitted { revision, text, .. }) => {
+                validate_submitted_draft(*revision, text)?;
+                true
+            }
+            (Command::AcknowledgeDraft { .. }, Reply::DraftPreserved)
+            | (Command::AcknowledgeDraft { retained: true, .. }, Reply::DraftCleared) => true,
+            (
+                Command::WaitForDraft(_)
+                | Command::AcknowledgeDraft {
+                    retained: false, ..
+                },
+                Reply::Indeterminate,
+            ) => false,
             (_, Reply::Rejected(_) | Reply::Indeterminate) => true,
             _ => false,
         };
@@ -1145,6 +1386,9 @@ impl Session {
             self.close();
             return Ok(reply);
         }
+        if let Reply::DraftSubmitted { draft, .. } = reply {
+            self.offered_draft = Some(*draft);
+        }
         self.pending = None;
         Ok(reply.clone())
     }
@@ -1155,6 +1399,7 @@ impl Session {
             return self.terminal_loss.clone();
         }
         self.closed = true;
+        self.offered_draft = None;
         self.terminal_loss = match self.pending.take() {
             Some((
                 Frame {

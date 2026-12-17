@@ -65,6 +65,50 @@ fn inserted() -> Reply {
 }
 
 #[test]
+fn only_the_issuing_session_can_acknowledge_its_pending_draft_once() {
+    let mut client = session();
+    let wait = Command::WaitForDraft(DraftBinding {
+        page: facts().page(),
+        key_combination: 0,
+        commit: "\n".into(),
+        before: "Title\n\n".into(),
+        after: "A: 4".into(),
+    });
+    let request = client.begin(OperationId(id(91)), wait).unwrap();
+    let draft = OperationId(id(92));
+    let submitted = Reply::DraftSubmitted {
+        draft,
+        revision: 5,
+        text: "double that".into(),
+    };
+    assert!(!format!("{submitted:?}").contains("double that"));
+    client.complete(&response(&request, submitted)).unwrap();
+    let ack = Command::AcknowledgeDraft {
+        draft,
+        retained: true,
+    };
+    assert!(ack.is_effectful());
+    assert!(
+        !Command::AcknowledgeDraft {
+            draft,
+            retained: false
+        }
+        .is_effectful()
+    );
+    assert!(session().prepare(OperationId(id(93)), ack.clone()).is_err());
+    let wrong = Command::AcknowledgeDraft {
+        draft: OperationId(id(87)),
+        retained: true,
+    };
+    assert!(client.prepare(OperationId(id(93)), wrong).is_err());
+    let request = client.begin(OperationId(id(93)), ack.clone()).unwrap();
+    client
+        .complete(&response(&request, Reply::DraftPreserved))
+        .unwrap();
+    assert!(client.prepare(OperationId(id(94)), ack).is_err());
+}
+
+#[test]
 fn every_fragment_boundary_and_coalesced_frames() {
     let frame = session()
         .begin(OperationId(id(30)), Command::InsertAfter(insertion()))

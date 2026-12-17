@@ -186,6 +186,28 @@ in milliseconds. An empty code (`-`) means that observer supplied no reason.
 A refusal at this step tells us nothing about whether the insertion method
 itself works. Check the stage before changing that method or retrying a write.
 
+#### Receiving an explicit editor submission
+
+Use a matching editor plugin and client. Pin the plugin artifact before opting
+in. Older protocol v4 builds share the handshake but lack the draft commands.
+Consumers matching every command or reply must handle the new variants.
+
+Call `start_wait_for_draft` with the selected document and page IDs, text before
+and after the insertion, and an explicit key combination or input-method commit.
+There is no default shortcut. The connection waits for one action on the
+focused field in the selected scene. Ordinary edits and saves send nothing.
+Monitor socket readiness alongside other input with `draft_ready` and call
+`finish_wait_for_draft` with a fresh read deadline. Drop the client to cancel.
+
+Retain the submitted text durably before acknowledging its draft ID on that
+connection with `AcknowledgeDraft` and `retained: true`. Use the normal mutation
+journal. A negative receipt preserves the text. `DraftCleared` confirms the
+in-memory edit only. Check the saved page separately. Reconcile preserved or
+uncertain edits before offering that draft again.
+
+The hosted check uses a Qt Quick TextEdit and test shortcuts. It does not
+establish the field type or either keyboard's behavior on a physical tablet.
+
 ### Firmware and library measurements
 
 The November 25, 2026 readback compared the running stock UI on an RM2 with the

@@ -175,39 +175,128 @@ impl Client {
         journal: impl FnOnce(&Frame, [u8; 32]) -> io::Result<()>,
         progress: &mut dyn FnMut() -> io::Result<()>,
     ) -> std::result::Result<Reply, TransportError> {
-        let result = (|| {
-            let Self {
-                stream,
-                directory,
-                socket_identity,
-                uid,
-                runtime,
-                session,
-            } = self;
-            let mut serviced = || {
-                check_deadline(deadline)?;
-                progress().map_err(Failure::Progress)?;
-                check_deadline(deadline)?;
-                authenticate(stream, directory, *socket_identity, *uid, runtime)
-            };
-            check_progress(deadline, &mut serviced)?;
+        let result = self
+            .send_request(operation, command, deadline, journal, progress)
+            .and_then(|()| self.receive_reply(deadline, progress));
+        self.retire_on_error(result)
+    }
+
+    /// Send one authenticated, nonmutating listener request. The setup deadline
+    /// bounds the send. There is no idle typing deadline on the client.
+    pub fn start_wait_for_draft(
+        &mut self,
+        operation: OperationId,
+        binding: DraftBinding,
+        deadline: Instant,
+        progress: &mut dyn FnMut() -> io::Result<()>,
+    ) -> std::result::Result<(), TransportError> {
+        let result = self.send_request(
+            operation,
+            Command::WaitForDraft(binding),
+            deadline,
+            |_, _| Ok(()),
+            progress,
+        );
+        self.retire_on_error(result)
+    }
+
+    /// Check pending listener readability once, without waiting or exposing
+    /// the descriptor. EOF and peer errors are also ready for completion.
+    pub fn draft_ready(&mut self) -> std::result::Result<bool, TransportError> {
+        let result = if self.session.waiting_for_draft() {
+            let mut fds = [PollFd::new(self.stream.as_fd(), PollFlags::POLLIN)];
+            match poll(&mut fds, PollTimeout::ZERO) {
+                Ok(count) => Ok(count != 0),
+                Err(Errno::EINTR) => Ok(false),
+                Err(error) => Err(error.into()),
+            }
+        } else {
+            Err(ProtocolError::WrongResponse.into())
+        };
+        self.retire_on_error(result)
+    }
+
+    /// Complete the pending listener only when readable. The fresh deadline
+    /// bounds this read, including all fragments and the final identity check.
+    pub fn finish_wait_for_draft(
+        &mut self,
+        deadline: Instant,
+        progress: &mut dyn FnMut() -> io::Result<()>,
+    ) -> std::result::Result<Option<Reply>, TransportError> {
+        if !self.draft_ready()? {
+            return Ok(None);
+        }
+        let result = self.receive_reply(deadline, progress).map(Some);
+        self.retire_on_error(result)
+    }
+
+    fn send_request(
+        &mut self,
+        operation: OperationId,
+        command: Command,
+        deadline: Instant,
+        journal: impl FnOnce(&Frame, [u8; 32]) -> io::Result<()>,
+        progress: &mut dyn FnMut() -> io::Result<()>,
+    ) -> TransportResult<()> {
+        self.service_io(deadline, progress, |stream, session, serviced| {
+            check_progress(deadline, serviced)?;
             let prepared = session.prepare(operation, command.clone())?;
             let bytes = prepared.encode()?;
             let digest = prepared.fingerprint()?;
             journal(&prepared, digest).map_err(Failure::Journal)?;
-            // Both callbacks may be slow or replace filesystem entries. Recheck
-            // identity after progress at every IO boundary and final admission.
-            check_progress(deadline, &mut serviced)?;
+            check_progress(deadline, serviced)?;
             session.begin(operation, command)?;
-            write_all(stream, &bytes, deadline, &mut serviced)?;
-            let response = read_frame(stream, deadline, &mut serviced)?;
-            check_progress(deadline, &mut serviced)?;
-            let reply = session.complete(&response)?;
-            if reply == Reply::Indeterminate {
-                self.close();
-            }
-            Ok(reply)
-        })();
+            write_all(stream, &bytes, deadline, serviced)
+        })
+    }
+
+    fn receive_reply(
+        &mut self,
+        deadline: Instant,
+        progress: &mut dyn FnMut() -> io::Result<()>,
+    ) -> TransportResult<Reply> {
+        let reply = self.service_io(deadline, progress, |stream, session, serviced| {
+            let response = read_frame(stream, deadline, serviced)?;
+            check_progress(deadline, serviced)?;
+            Ok(session.complete(&response)?)
+        })?;
+        if reply == Reply::Indeterminate {
+            self.close();
+        }
+        Ok(reply)
+    }
+
+    fn service_io<T>(
+        &mut self,
+        deadline: Instant,
+        progress: &mut dyn FnMut() -> io::Result<()>,
+        io: impl FnOnce(
+            &UnixStream,
+            &mut Session,
+            &mut dyn FnMut() -> TransportResult<()>,
+        ) -> TransportResult<T>,
+    ) -> TransportResult<T> {
+        let Self {
+            stream,
+            directory,
+            socket_identity,
+            uid,
+            runtime,
+            session,
+        } = self;
+        let mut serviced = || {
+            check_deadline(deadline)?;
+            progress().map_err(Failure::Progress)?;
+            check_deadline(deadline)?;
+            authenticate(stream, directory, *socket_identity, *uid, runtime)
+        };
+        io(stream, session, &mut serviced)
+    }
+
+    fn retire_on_error<T>(
+        &mut self,
+        result: TransportResult<T>,
+    ) -> std::result::Result<T, TransportError> {
         result.map_err(|cause| TransportError {
             cause,
             lost: self.close(),

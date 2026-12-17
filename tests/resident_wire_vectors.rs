@@ -173,6 +173,55 @@ fn export_vectors() -> Result<(), Box<dyn std::error::Error>> {
         },
         ..visual_request
     });
+    let draft = OperationId(id(36));
+    for (command, reply) in [
+        (
+            Command::WaitForDraft(DraftBinding {
+                page: PageKey {
+                    document: id(10),
+                    page: id(2),
+                },
+                key_combination: 0x05000004,
+                commit: "\n".into(),
+                before: "Title\n\n".into(),
+                after: "Q: 24 / 6\nA: 4".into(),
+            }),
+            Reply::DraftSubmitted {
+                draft,
+                revision: 7,
+                text: "\u{feff}double 🙂\n".into(),
+            },
+        ),
+        (
+            Command::AcknowledgeDraft {
+                draft,
+                retained: true,
+            },
+            Reply::DraftCleared,
+        ),
+        (
+            Command::AcknowledgeDraft {
+                draft,
+                retained: false,
+            },
+            Reply::DraftPreserved,
+        ),
+    ] {
+        let request = Frame {
+            scope: frames[1].scope.clone(),
+            sequence: frames.len() as u64,
+            operation: OperationId(id(100 + frames.len() as u32)),
+            message: Message::Request(command),
+        };
+        frames.push(request.clone());
+        frames.push(Frame {
+            message: Message::Response {
+                request_sha256: request.fingerprint().unwrap(),
+                reply,
+            },
+            ..request
+        });
+    }
     for (index, frame) in frames.iter().enumerate() {
         let bytes = frame.encode().unwrap();
         assert_eq!(Frame::decode(&bytes[4..]).unwrap(), *frame);
