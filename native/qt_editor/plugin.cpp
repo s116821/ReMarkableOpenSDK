@@ -1,16 +1,162 @@
 // Explicit Qt generic plugin for a single supervised Reader session.
 #include <QGenericPlugin>
+#include <QSet>
+#include <memory>
 #include "../resident/activation.h"
 #include "../resident/editor_insertion.h"
 #include "../resident/loaded_artifact.h"
 #include "binding.h"
+#include "focused_submission.h"
 
 namespace remarkable::resident {
 namespace {
+// Owned by one authenticated connection. No field is queried for draft text
+// until the configured action reaches the selected scene.
+class SelectedDraft final : public QObject, public std::enable_shared_from_this<SelectedDraft> {
+    Q_OBJECT
+    QPointer<Endpoint> endpoint_;
+    Endpoint::Lease wait_, ack_;
+    QPointer<QQuickWindow> window_;
+    QPointer<QQuickItem> field_;
+    std::shared_ptr<FocusedSubmission> listener_;
+    Id issued_;
+    bool expired_ = false;
+
+    bool live() const {
+        return !expired_ && endpoint_ && window_ && window_->isActive() && window_->isVisible() &&
+            QGuiApplication::focusWindow() == window_ &&
+            (ack_ ? endpoint_->admits(ack_) && endpoint_->sameConnection(wait_)
+                  : endpoint_->waitingFor(wait_));
+    }
+    void onSelected(QQuickItem *item, const FocusedSubmission::Action &action) {
+        if (!item || item != field_ || !live()) return;
+        reader_selected::observeCreationJoin(window_, [this] { return live(); },
+            reader_selected::MaxObservationMs, {},
+            [&](QObject *, QObject *, QObject *, const QVariant &,
+                const reader_selected::Observation &page, const std::function<bool()> &guard) {
+                if (matches(page) && guard() && field_ == item) action(guard);
+            }, item);
+    }
+    bool matches(const reader_selected::Observation &sample) const {
+        const auto &facts = wait_->request().facts;
+        return QUuid(sample.documentId).toRfc4122() == facts.document &&
+               QUuid(sample.pageId).toRfc4122() == facts.page;
+    }
+    static QString utf8(const QByteArray &bytes) {
+        QStringDecoder decode(QStringDecoder::Utf8, QStringDecoder::Flag::ConvertInitialBom);
+        return decode(bytes);
+    }
+    void focusChanged() {
+        if (expired_ || !endpoint_ || !issued_.isEmpty() || !window_ || !endpoint_->waitingFor(wait_)) return;
+        const auto keep = shared_from_this();
+        listener_.reset();
+        field_ = window_->activeFocusItem();
+        if (!field_ || field_->metaObject()->indexOfProperty("textDocument") < 0) return;
+        const QPointer<QQuickItem> item = field_;
+        const auto &config = wait_->request().draft;
+        const auto key = config.key ? QKeyCombination::fromCombined(int(config.key)) : QKeyCombination{};
+        FocusedSubmission::Binding binding{utf8(config.before), utf8(config.after), key, utf8(config.commit),
+            [this, item] { return item && field_ == item && live(); }};
+        auto publish = [this](FocusedSubmission::Draft draft) {
+            Frame result;
+            result.kind = 12;
+            result.draft.id = issued_ = draft.operation.toRfc4122();
+            result.draft.revision = quint32(draft.revision);
+            result.draft.text = draft.text.toUtf8();
+            if (!endpoint_->submitDraft(wait_, std::move(result))) expired_ = true;
+        };
+        auto scoped = [owner = weak_from_this(), item](const FocusedSubmission::Action &action) {
+            if (auto self = owner.lock()) {
+                const auto fieldLease = self->listener_;
+                self->onSelected(item, action);
+            }
+        };
+        onSelected(item, [&](const FocusedSubmission::Guard &guard) {
+            auto candidate = std::make_shared<FocusedSubmission>(*item, std::move(binding),
+                                                                 std::move(publish), std::move(scoped));
+            if (item && field_ == item && guard()) listener_ = std::move(candidate);
+        });
+    }
+
+private slots:
+    void expire() {
+        if (expired_) return;
+        expired_ = true;
+        if (endpoint_ && endpoint_->waitingFor(wait_)) {
+            Frame refusal;
+            refusal.kind = 3;
+            refusal.rejection = 3;
+            endpoint_->submitDraft(wait_, std::move(refusal));
+        }
+    }
+
+public:
+    SelectedDraft(Endpoint &endpoint, Endpoint::Lease lease, QObject *parent)
+        : endpoint_(&endpoint), wait_(std::move(lease)),
+          window_(qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow())) {
+        connect(parent, &QObject::destroyed, this, &SelectedDraft::expire);
+    }
+
+    bool start() {
+        if (!window_) return false;
+        bool bound = false;
+        const auto sample = reader_selected::observeCreationJoin(window_, [this] {
+            return !expired_ && endpoint_ && endpoint_->admits(wait_);
+        }, reader_selected::MaxObservationMs, {},
+        [&](QObject *reader, QObject *doc, QObject *, const QVariant &,
+            const reader_selected::Observation &page, const std::function<bool()> &guard) {
+            if (!matches(page) || !guard()) return;
+            const auto slot = metaObject()->method(metaObject()->indexOfSlot("expire()"));
+            for (const char *name : {"document", "currentPageId"}) {
+                const auto *meta = reader->metaObject();
+                const auto property = meta->property(meta->indexOfProperty(name));
+                if (!property.hasNotifySignal() ||
+                    !connect(reader, property.notifySignal(), this, slot, Qt::DirectConnection)) return;
+            }
+            connect(reader, &QObject::destroyed, this, &SelectedDraft::expire);
+            connect(doc, &QObject::destroyed, this, &SelectedDraft::expire);
+            bound = guard();
+        });
+        if (!bound || !sample.observed || !window_ || expired_ || !endpoint_->waitForDraft(wait_)) return false;
+        connect(window_, &QObject::destroyed, this, &SelectedDraft::expire);
+        connect(window_, &QQuickWindow::activeFocusItemChanged, this, &SelectedDraft::focusChanged);
+        focusChanged();
+        qInfo("Buddy editor accepted the page subscription");
+        return true;
+    }
+    const Frame &subscription() const { return wait_->request(); }
+    bool pending() const {
+        return endpoint_ && endpoint_->sameConnection(wait_) && (!expired_ || !issued_.isEmpty());
+    }
+    bool owns(const Endpoint::Lease &lease) const {
+        return endpoint_->sameConnection(wait_) && validId(issued_) && lease->request().draft.id == issued_;
+    }
+    bool acknowledge(const Endpoint::Lease &lease) {
+        ack_ = lease;
+        const auto id = QUuid::fromRfc4122(issued_);
+        issued_.clear();
+        const auto outcome = listener_ ? listener_->acknowledge(id, lease->request().draft.retained)
+                                       : FocusedSubmission::Result::Preserved;
+        expired_ = true;
+        Frame reply;
+        reply.kind = outcome == FocusedSubmission::Result::Cleared ? 14 :
+                     outcome == FocusedSubmission::Result::Preserved ? 13 : 4;
+        if (endpoint_) endpoint_->finish(lease, std::move(reply));
+        return lease->request().draft.retained && outcome != FocusedSubmission::Result::Cleared;
+    }
+};
+
 class EditorSession final : public QObject {
     std::unique_ptr<Activation> admission_;
     Endpoint endpoint_;
     std::unique_ptr<EditorInsertion> edit_;
+    std::shared_ptr<SelectedDraft> draft_;
+    // A different transcript is not evidence that a prior edit was reconciled.
+    QSet<QByteArray> unresolvedDrafts_;
+    static QByteArray boundary(const Frame &frame) {
+        return QCryptographicHash::hash(frame.facts.document + frame.facts.page + frame.draft.before +
+                                        '\0' + frame.draft.after, QCryptographicHash::Sha256);
+    }
 
     void dispatch(Endpoint::Lease lease) {
         const auto reject = [&](quint8 reason, const char *stage) {
@@ -25,7 +171,22 @@ class EditorSession final : public QObject {
         const auto allowed = [host = QPointer<EditorSession>(this)] {
             return host && !QCoreApplication::closingDown();
         };
-        if (lease->request().kind == 1) {
+        if (lease->request().kind == 10) {
+            if (edit_ && edit_->unresolved()) return reject(4, "unresolved-edit");
+            auto *owner = endpoint_.connectionOwner(lease);
+            if (!owner || (draft_ && draft_->pending())) return reject(4, "pending-draft");
+            const auto &request = lease->request();
+            if (unresolvedDrafts_.contains(boundary(request))) return reject(4, "retained-draft");
+            auto binding = std::make_shared<SelectedDraft>(endpoint_, lease, owner);
+            if (!binding->start()) return reject(3, "draft-page");
+            draft_ = std::move(binding);
+        } else if (lease->request().kind == 11) {
+            if (!draft_ || !draft_->owns(lease)) return reject(3, "draft-operation");
+            const auto binding = std::move(draft_);
+            if (binding->acknowledge(lease)) {
+                unresolvedDrafts_.insert(boundary(binding->subscription()));
+            }
+        } else if (lease->request().kind == 1) {
             if (edit_ && edit_->unresolved()) return reject(4, "unresolved-edit");
             edit_ = std::make_unique<EditorInsertion>();
             if (!edit_->handleActive(endpoint_, lease, allowed)) reject(3, "request-start");

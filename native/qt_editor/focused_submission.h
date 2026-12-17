@@ -32,11 +32,15 @@ public:
     };
     enum class Result { Preserved, Cleared, Unknown };
     using Submit = std::function<void(Draft)>;
+    using Guard = std::function<bool()>;
+    using Action = std::function<void(const Guard &)>;
+    // Invoke the action synchronously while the host owns the selected scene.
+    using Scope = std::function<void(const Action &)>;
 
-    FocusedSubmission(QQuickItem &field, Binding binding, Submit submit)
+    FocusedSubmission(QQuickItem &field, Binding binding, Submit submit, Scope scope = {})
         : field_(&field), document_(document(&field)), binding_(std::move(binding)),
-          submit_(std::move(submit)) {
-        if (!document_ || !binding_.current || !submit_) return;
+          submit_(std::move(submit)), scope_(std::move(scope)) {
+        if (!field_ || !document_ || !binding_.current || !submit_) return;
         connect(document_, &QTextDocument::contentsChanged, this, [this] { stale_ = true; });
         connect(&field, &QQuickItem::activeFocusChanged, this, [this] { stale_ = true; });
         field.installEventFilter(this);
@@ -50,8 +54,20 @@ public:
         // A retained but uncleared draft must be reconciled by the owner. Never
         // mint a second operation for it, even after focus returns.
         retained_ = true;
+        Result result = Result::Preserved;
+        within([&](const Guard &guard) { result = clear(draft, guard); });
+        return result;
+    }
+
+private:
+    void within(const Action &action) {
+        const auto scope = scope_;
+        if (scope) scope(action);
+        else action(binding_.current);
+    }
+    Result clear(const Draft &draft, const Guard &guard) {
         if (!ready() || stale_ || document_->revision() != draft.revision ||
-            insertion() != draft.text) return Result::Preserved;
+            insertion() != draft.text || !guard()) return Result::Preserved;
 
         const int start = int(binding_.before.size());
         const int end = start + int(draft.text.size());
@@ -60,7 +76,7 @@ public:
         const bool invoked = QMetaObject::invokeMethod(field_, "remove", Qt::DirectConnection,
                                                        Q_ARG(int, start), Q_ARG(int, end));
         if (!invoked) return Result::Preserved;
-        if (!self || !ready() || !caretAt(start) || plainText() != binding_.before + binding_.after)
+        if (!self || !ready() || !caretAt(start) || plainText() != binding_.before + binding_.after || !guard())
             return Result::Unknown;
         retained_ = false;
         return Result::Cleared;
@@ -68,8 +84,9 @@ public:
 
 private:
     static QTextDocument *document(QQuickItem *field) {
+        const QPointer<QQuickItem> alive(field);
         auto *wrapper = field->property("textDocument").value<QQuickTextDocument *>();
-        return wrapper ? wrapper->textDocument() : nullptr;
+        return alive && wrapper ? wrapper->textDocument() : nullptr;
     }
 
     bool ready() const {
@@ -112,13 +129,19 @@ private:
     }
 
     bool eventFilter(QObject *, QEvent *event) override {
-        if (retained_ || !matches(*event) || !ready()) return false;
-        if (pending_) return !stale_;
+        if (retained_ || !matches(*event)) return false;
+        if (pending_) return !stale_ && ready();
+        bool consumed = false;
+        within([&](const Guard &guard) { consumed = capture(event, guard); });
+        return consumed;
+    }
+    bool capture(QEvent *event, const Guard &guard) {
+        if (!ready()) return false;
         if (event->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(event)->isAutoRepeat())
             return false;
         const auto text = insertion();
         if (text.trimmed().isEmpty() || text.contains(QChar::Null) || !text.isValidUtf16() ||
-            text.toUtf8().size() > 4096) return false;
+            text.toUtf8().size() > 4096 || !guard()) return false;
         stale_ = false;
         pending_ = Draft{QUuid::createUuid(), text, document_->revision()};
         event->accept();
@@ -131,6 +154,7 @@ private:
     QPointer<QTextDocument> document_;
     Binding binding_;
     Submit submit_;
+    Scope scope_;
     std::optional<Draft> pending_;
     bool stale_ = false, retained_ = false;
 };

@@ -139,15 +139,35 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
     EditorView view;
     view.window.resize(100, 100);
     prepareEditor(view, library, controller, config);
+    QQmlComponent fieldComponent(&view.engine);
+    fieldComponent.setData("import QtQuick\nTextEdit { width: 100; height: 100; textFormat: TextEdit.PlainText }", QUrl());
+    if (fieldComponent.isError()) qFatal("%s", qPrintable(fieldComponent.errorString()));
+    std::unique_ptr<QObject> owner(fieldComponent.create());
+    auto *field = qobject_cast<QQuickItem *>(owner.get());
+    check(field, "create a text field in the selected scene");
+    field->setParentItem(view.current);
+    const QString baseline = QStringLiteral("Title\n\nA: 4");
+    field->setProperty("text", baseline);
+    field->setProperty("cursorPosition", 7);
+    field->forceActiveFocus();
+    until([&] { return QGuiApplication::focusObject() == field; }, "hosted field focus");
+
     QSocketNotifier input(STDIN_FILENO, QSocketNotifier::Read);
     QObject::connect(&input, &QSocketNotifier::activated, &app, [&] {
         char byte;
-        check(::read(STDIN_FILENO, &byte, 1) == 0, "fixture parent closes its input");
-        app.quit();
+        const auto count = ::read(STDIN_FILENO, &byte, 1);
+        if (count == 0) { app.quit(); return; }
+        check(count == 1 && byte == 'S', "parent requests one user action after the listener is ready");
+        QInputMethodEvent text;
+        text.setCommitString(QStringLiteral("double that"));
+        QCoreApplication::sendEvent(field, &text);
+        QKeyEvent send(QEvent::KeyPress, Qt::Key_Return, Qt::ControlModifier);
+        QCoreApplication::sendEvent(&view.window, &send);
     });
     std::puts("editor-ready");
     std::fflush(stdout);
     const int status = app.exec();
+    check(field->property("text").toString() == baseline, "confirmed editor removal preserved history");
     auto order = config.request.expectedPages;
     order.insert(config.request.sourceIndex + 1, config.request.targetPageId);
     check(controller.calls == 1 && view.document.pages == order, "exactly one editor insertion");
@@ -186,7 +206,7 @@ void hostedEditor(const QString &root, const resident::Frame &original, int sour
     file.close();
 
     QProcess editor;
-    editor.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+    editor.setProcessChannelMode(QProcess::MergedChannels);
     editor.start(executable, {"--hosted-editor-child", "-plugin", "buddyeditor:" + directory.path()});
     check(editor.waitForStarted(5000), "start owned Qt editor fixture");
     const auto pid = editor.processId();
@@ -195,7 +215,7 @@ void hostedEditor(const QString &root, const resident::Frame &original, int sour
     const auto socketName = QFile::encodeName(socketPath);
     until([&] {
         output += editor.readAllStandardOutput();
-        check(editor.state() != QProcess::NotRunning, "editor stays alive during startup");
+        if (editor.state() == QProcess::NotRunning) qFatal("editor startup: %s", output.constData());
         struct stat status{};
         return output.contains("editor-ready\n") &&
             ::lstat(socketName.constData(), &status) == 0 && S_ISSOCK(status.st_mode);
@@ -260,6 +280,51 @@ void hostedEditor(const QString &root, const resident::Frame &original, int sour
     const auto reconciled = exchange(2, 5);
     check(reconciled.kind == 2 && reconciled.targetPresent && sameFacts(reconciled.facts, expected),
           "editor reconciles the exact insertion");
+    auto wait = hello;
+    wait.message = 2;
+    wait.kind = 10;
+    wait.server = ready.server;
+    wait.facts.document = original.facts.document;
+    wait.facts.page = original.target;
+    wait.draft.before = "Title\n\n";
+    wait.draft.after = "A: 4";
+    wait.draft.key = QKeyCombination(Qt::ControlModifier, Qt::Key_Return).toCombined();
+    wait.sequence = 6;
+    wait.operation = QByteArray(16, 40);
+    check(peer.write(resident::encode(wait)) > 0 && receive(peer).kind == 3,
+          "the neighbor cannot claim submission on the source page");
+    wait.facts.page = original.facts.page;
+    wait.sequence = 7;
+    wait.operation = QByteArray(16, 41);
+    check(peer.write(resident::encode(wait)) > 0, "wait for the selected page");
+    until([&] {
+        output += editor.readAllStandardOutput();
+        if (editor.state() == QProcess::NotRunning || peer.bytesAvailable())
+            qFatal("editor did not arm: %s", output.constData());
+        return output.contains("Buddy editor accepted the page subscription");
+    }, "wait for selected page subscription", 5000);
+    check(editor.write("S", 1) == 1, "send one test action");
+    const auto submitted = receive(peer, 6000);
+    check(submitted.kind == 12 && submitted.draft.text == "double that" &&
+          resident::validId(submitted.draft.id) && submitted.requestDigest == resident::fingerprint(wait),
+          "selected editor delivers one correlated draft");
+    auto ack = wait;
+    ack.kind = 11;
+    ack.draft = {};
+    ack.draft.retained = true;
+    ack.draft.id = QByteArray(16, 42);
+    ack.operation = QByteArray(16, 43);
+    ack.sequence = 8;
+    check(peer.write(resident::encode(ack)) > 0 && receive(peer).kind == 3, "reject unrelated receipt");
+    ack.draft.id = submitted.draft.id;
+    ack.operation = QByteArray(16, 44);
+    ack.sequence = 9;
+    check(peer.write(resident::encode(ack)) > 0, "acknowledge the retained edit");
+    const auto cleared = receive(peer);
+    check(cleared.kind == 14 && cleared.requestDigest == resident::fingerprint(ack), "same editor cleared");
+    ack.operation = QByteArray(16, 45);
+    ack.sequence = 10;
+    check(peer.write(resident::encode(ack)) > 0 && receive(peer).kind == 3, "cannot repeat the removal");
     peer.disconnectFromServer();
     editor.closeWriteChannel();
     check(editor.waitForFinished(5000) && editor.exitStatus() == QProcess::NormalExit &&

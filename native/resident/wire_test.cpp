@@ -8,16 +8,24 @@ static void need(bool value) {++checks;if(!value){std::fprintf(stderr,"wire chec
 static QByteArray read(const QString &path) {QFile file(path);need(file.open(QIODevice::ReadOnly));return file.readAll();}
 int main(int argc,char **argv) {
     need(argc==2);const QString root=QString::fromLocal8Bit(argv[1]);
-    for(int index=0;index<23;++index) {
+    for(int index=0;index<29;++index) {
         const auto stem=root+'/'+QStringLiteral("%1").arg(index,2,10,QChar('0'));
         const auto bytes=read(stem+".bin");const auto expectedHash=read(stem+".sha256");
         need(bytes.size()>4);auto frame=decode(bytes.mid(4));need(bool(frame));
         need(encode(*frame)==bytes);need(fingerprint(*frame)==expectedHash);
-        need(frame->message==unsigned(index==0?0:index==1?1:(index<7||index==18||index==21)?2:3));
+        need(frame->message==unsigned(index==0?0:index==1?1:(index<7||index==18||index==21||(index>=23&&index%2==1))?2:3));
         if(frame->message==2&&frame->kind>=3&&frame->kind<5) {
             auto changed=*frame;changed.target=changed.facts.page;need(!encode(changed).isEmpty());
             changed.target=changed.facts.order.front();need(encode(changed).isEmpty());
             changed.target=QByteArray(16,'x');need(encode(changed).isEmpty());
+        }
+        if(index==23) {
+            need(frame->draft.before=="Title\n\n" && frame->draft.commit=="\n" && frame->draft.key==0x05000004);
+            auto bad=*frame;bad.draft.commit=QByteArray(1,char(0xff));need(encode(bad).isEmpty());
+        }
+        if(index==24) {
+            need(frame->draft.revision==7&&frame->draft.text.startsWith(QByteArray::fromHex("efbbbf")));
+            auto bad=*frame;bad.draft.text=QByteArray(4097,'x');need(encode(bad).isEmpty());
         }
         for(qsizetype split=0;split<bytes.size();split+=bytes.size()>MaxFrame?65521:1) {
             Decoder decoder;auto first=decoder.feed(bytes.left(split));need(!first.error&&!first.frame&&first.consumed==split);

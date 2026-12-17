@@ -324,7 +324,8 @@ public:
         // suppress the event or pump an event loop to obtain a better result.
         app->installEventFilter(&epoch);
     }
-    Observation run() {
+    Observation run(QQuickItem *editor = nullptr) {
+        const QPointer<QQuickItem> field(editor);
         Observation r;
         const char *stage = "window";
         const auto refuse = [&] {
@@ -517,7 +518,12 @@ public:
             QString checkedId;
             if (!actualId.isValid() || actualId.metaType().flags().testFlag(QMetaType::IsPointer) ||
                 !id(document, checkedId) || checkedId != r.documentId || !relationship() || !live()) return refuse();
-            const std::function<bool()> guarded = [&] { return live(); };
+            const auto ownsField = [&] {
+                return !editor || (field && current && current->isAncestorOf(field) &&
+                    window && window->activeFocusItem() == field && QGuiApplication::focusObject() == field);
+            };
+            if (!ownsField()) { no("editor-outside-scene"); return refuse(); }
+            const std::function<bool()> guarded = [&] { return live() && ownsField(); };
             try {
                 if (workerAction) workerAction(creationController, actualId, worker, r, guarded);
                 else sourceAction(reader, document, creationController, actualId, r, guarded);
@@ -551,7 +557,8 @@ inline Observation observeWithCreationController(QQuickWindow *window, QObject *
 // imported singleton may initialize it; this never creates a separate engine.
 inline Observation observeCreationJoin(QQuickWindow *window,
         const std::function<bool()> &permit = [] { return true; }, int budgetMs = 1000,
-        ValidatedWorkerAction action = {}, ValidatedSourceAction source = {}) {
+        ValidatedWorkerAction action = {}, ValidatedSourceAction source = {}, QQuickItem *editor = nullptr) {
+    const QPointer<QQuickItem> field(editor);
     const auto refuse = [](const char *reason) { Observation r; r.refusal = QString::fromLatin1(reason); return r; };
     if (detail::entry.busy) { detail::entry.reentered = true; return refuse("sample-reentered"); }
     detail::EntryScope scope;
@@ -592,7 +599,8 @@ inline Observation observeCreationJoin(QQuickWindow *window,
         if (!controller || !allowed()) return refuse("creation-preparation-refused");
         const int remaining = budgetMs - int(elapsed.elapsed());
         if (remaining <= 0) return refuse("deadline");
-        return detail::Sample(w, permit, remaining, controller, true, std::move(action), std::move(source)).run();
+        if (editor && !field) return refuse("editor-destroyed");
+        return detail::Sample(w, permit, remaining, controller, true, std::move(action), std::move(source)).run(field);
     }();
     // Include component/helper unwind in this mode's original cooperative cap.
     if (elapsed.elapsed() >= budgetMs) {

@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QCryptographicHash>
 #include <QSet>
+#include <QStringDecoder>
 #include <QtEndian>
 #include <cstdint>
 #include <optional>
@@ -27,6 +28,12 @@ struct Capture {
     quint8 procedure=1;
     QByteArray sha256,png;
 };
+struct DraftPayload {
+    Id id;
+    quint32 key=0, revision=0;
+    QByteArray commit,before,after,text;
+    bool retained=false;
+};
 struct Frame {
     // Exact wire runtime: three digests, boot UUID, PID, start ticks, activation UUID.
     QByteArray runtime;
@@ -40,6 +47,7 @@ struct Frame {
     Id target;
     bool targetPresent=false;
     unsigned char rejection=0;
+    DraftPayload draft;
 };
 inline bool validFacts(const Facts &facts) {
     if(!validId(facts.document)||!validId(facts.page)||facts.order.empty()||facts.order.size()>MaxPages)return false;
@@ -71,6 +79,16 @@ inline bool validCapture(const Facts &before,const Capture &c) {
         before.page==c.after.page&&before.order==c.after.order&&validImage(c,1);
 }
 namespace detail {
+constexpr qsizetype MaxDraftCommit = 32, MaxDraftContext = 60000, MaxDraftText = 4096;
+constexpr quint32 MaxDraftInteger = 0x7fffffff;
+
+inline bool validDraftUtf8(const QByteArray &bytes, bool requireNonblank = false) {
+    if(bytes.contains('\0'))return false;
+    QStringDecoder decoder(QStringDecoder::Utf8, QStringDecoder::Flag::ConvertInitialBom);
+    const QString text=decoder(bytes);
+    return !decoder.hasError()&&text.toUtf8()==bytes&&(!requireNonblank||!text.trimmed().isEmpty());
+}
+
 class Reader {
     const QByteArray &bytes_;
     qsizetype offset_=0;
@@ -86,6 +104,11 @@ public:
         return good?qFromBigEndian<T>(reinterpret_cast<const uchar*>(bytes.constData())):T{};
     }
     Id id(){auto value=take(16);if(!validId(value))good=false;return value;}
+    QByteArray draftString(qsizetype limit) {
+        const auto size=number<quint16>();
+        if(size>limit){good=false;return {};}
+        return take(size);
+    }
     std::vector<Id> order() {
         const auto count=number<quint16>();std::vector<Id> result;
         if(!count||count>MaxPages||qsizetype(count)>remaining()/16) {good=false;return result;}
@@ -109,6 +132,7 @@ public:
     }
     void order(const std::vector<Id> &ids){number<quint16>(quint16(ids.size()));for(const auto &id:ids)bytes+=id;}
     void facts(const Facts &value){bytes+=value.document;bytes+=value.page;order(value.order);}
+    void draftString(const QByteArray &value){number<quint16>(quint16(value.size()));bytes+=value;}
 };
 }
 inline std::optional<Frame> decode(const QByteArray &payload) {
@@ -126,6 +150,23 @@ inline std::optional<Frame> decode(const QByteArray &payload) {
        (f.message==0?f.server!=QByteArray(16,0):!validId(f.server)))return {};
     if(f.message==2) {
         f.kind=r.number<quint8>();
+        if(f.kind==10) {
+            f.facts.document=r.id();
+            f.facts.page=r.id();
+            f.draft.key=r.number<quint32>();
+            if(f.draft.key>detail::MaxDraftInteger)return {};
+            f.draft.commit=r.draftString(detail::MaxDraftCommit);
+            f.draft.before=r.draftString(detail::MaxDraftContext);
+            f.draft.after=r.draftString(detail::MaxDraftContext-f.draft.before.size());
+            if(!r.good||(!f.draft.key&&f.draft.commit.isEmpty())||f.draft.before.isEmpty()||
+               !detail::validDraftUtf8(f.draft.commit)||!detail::validDraftUtf8(f.draft.before)||
+               !detail::validDraftUtf8(f.draft.after))return {};
+        } else if(f.kind==11) {
+            f.draft.id=r.id();
+            const auto retained=r.number<quint8>();
+            if(retained>1)return {};
+            f.draft.retained=retained==1;
+        } else {
 #ifdef RSDK_DEVELOPMENT_ORDINARY_CLOSE_V1
 #ifdef RSDK_DEVELOPMENT_FIXTURE_REOPEN_V1
         if(f.kind>9)return {};
@@ -147,8 +188,11 @@ inline std::optional<Frame> decode(const QByteArray &payload) {
             else if(!validSelection(f.facts,f.target))return {};
             if(f.kind==1&&f.facts.order.size()==MaxPages)return {};
         }
+        }
     } else if(f.message==3) {
         f.requestDigest=r.take(32);f.kind=r.number<quint8>();
+        if(f.kind>14)return {};
+        if(f.kind<12) {
 #ifdef RSDK_DEVELOPMENT_ORDINARY_CLOSE_V1
 #ifdef RSDK_DEVELOPMENT_FIXTURE_REOPEN_V1
         if(f.kind>11)return {};
@@ -158,6 +202,7 @@ inline std::optional<Frame> decode(const QByteArray &payload) {
 #else
         if(f.kind>8)return {};
 #endif
+        }
         if(f.kind==7||f.kind==8) {
             auto &c=f.capture;
             if(f.kind==7){f.facts=r.facts();c.after=r.facts();}
@@ -172,6 +217,13 @@ inline std::optional<Frame> decode(const QByteArray &payload) {
         } else if(f.kind==2||f.kind==6) {
             f.facts=r.facts();const auto present=r.number<quint8>();if(present>1)return {};f.targetPresent=present;
         } else if(f.kind==3) {f.rejection=r.number<quint8>();if(f.rejection>4)return {};}
+        else if(f.kind==12) {
+            f.draft.id=r.id();
+            f.draft.revision=r.number<quint32>();
+            if(f.draft.revision>detail::MaxDraftInteger)return {};
+            f.draft.text=r.draftString(detail::MaxDraftText);
+            if(!r.good||!detail::validDraftUtf8(f.draft.text,true))return {};
+        }
     }
     if(!r.good||r.remaining()||(payload.size()>MaxFrame&&!(f.message==3&&(f.kind==7||f.kind==8))))return {};
     return f;
@@ -180,7 +232,7 @@ inline QByteArray encode(const Frame &f) {
     // Reject oversized fields before appending any caller-controlled collection.
     if(f.runtime.size()!=140||f.client.size()!=16||f.server.size()!=16||f.operation.size()!=16||
        f.facts.order.size()>MaxPages||f.capture.png.size()>MaxCapturePng)return {};
-    if((f.message==2&&f.kind&&f.kind!=6&&f.kind!=8)||(f.message==3&&(f.kind<3||f.kind==5||f.kind==6))) {
+    if((f.message==2&&f.kind&&f.kind<10&&f.kind!=6&&f.kind!=8)||(f.message==3&&(f.kind<3||f.kind==5||f.kind==6))) {
         if(!validFacts(f.facts))return {};
     }
     if(((f.message==2&&f.kind&&f.kind<5)||(f.message==3&&f.kind==1))&&!validId(f.target))return {};
@@ -190,7 +242,22 @@ inline QByteArray encode(const Frame &f) {
     w.bytes+=f.client;w.bytes+=f.server;w.number<quint64>(f.sequence);w.bytes+=f.operation;w.number<quint8>(f.message);
     if(f.message==2) {
         w.number<quint8>(f.kind);
-        if(f.kind&&f.kind!=6&&f.kind!=8){w.facts(f.facts);if(f.kind!=5&&f.kind!=7&&f.kind!=9)w.bytes+=f.target;}
+        if(f.kind==10) {
+            const auto &d=f.draft;
+            if(!validId(f.facts.document)||!validId(f.facts.page)||
+               d.commit.size()>detail::MaxDraftCommit||d.before.size()>detail::MaxDraftContext||
+               d.after.size()>detail::MaxDraftContext-d.before.size())return {};
+            w.bytes+=f.facts.document;
+            w.bytes+=f.facts.page;
+            w.number<quint32>(d.key);
+            w.draftString(d.commit);
+            w.draftString(d.before);
+            w.draftString(d.after);
+        } else if(f.kind==11) {
+            if(!validId(f.draft.id))return {};
+            w.bytes+=f.draft.id;
+            w.number<quint8>(f.draft.retained?1:0);
+        } else if(f.kind&&f.kind<10&&f.kind!=6&&f.kind!=8){w.facts(f.facts);if(f.kind!=5&&f.kind!=7&&f.kind!=9)w.bytes+=f.target;}
     } else if(f.message==3) {
         if(f.requestDigest.size()!=32)return {};
         w.bytes+=f.requestDigest;w.number<quint8>(f.kind);
@@ -203,6 +270,12 @@ inline QByteArray encode(const Frame &f) {
         else if(f.kind==1){w.bytes+=f.facts.document;w.bytes+=f.target;w.order(f.facts.order);}
         else if(f.kind==2||f.kind==6){w.facts(f.facts);w.number<quint8>(f.targetPresent?1:0);}
         else if(f.kind==3)w.number<quint8>(f.rejection);
+        else if(f.kind==12) {
+            if(!validId(f.draft.id)||f.draft.text.size()>detail::MaxDraftText)return {};
+            w.bytes+=f.draft.id;
+            w.number<quint32>(f.draft.revision);
+            w.draftString(f.draft.text);
+        }
     }
     if(!decode(w.bytes))return {};
     detail::Writer framed;framed.number<quint32>(quint32(w.bytes.size()));framed.bytes+=w.bytes;return framed.bytes;
