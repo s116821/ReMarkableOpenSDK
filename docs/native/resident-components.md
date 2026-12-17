@@ -123,20 +123,29 @@ or that the editor accepts the UUID. Verify those behaviors in the
 
 #### Using the document controller from a Qt host
 
-An editor host that already owns the active window and controller can use
-[`EditorInsertion`](../../native/resident/editor_insertion.h) for an admitted
-`InsertAfter`. On the GUI thread, give `View::fromWindow` those objects.
-Pass the view, endpoint, incoming request lease and live edit permission to
-`submit`. Use one job per journaled operation. The host must serialize edits
-and keep the job alive through completion. A false return means no dispatch.
-The job uses the lease's deadline and returns its result through that endpoint.
+In the editor’s GUI-thread endpoint handler, call
+[`EditorInsertion::handleActive(endpoint, lease, permit)`](../../native/resident/editor_insertion.h)
+with the original authenticated request and a live permission check for that
+operation. The SDK locates the focused Qt Quick window and resolves the
+document controller on that window’s QML engine. It repeats the lookup after
+the controller callback. Hosts that already own both objects can still pass
+`View::fromWindow(window, controller)` to `submit` for insertion.
 
-The job uses the requested UUID and checks the complete order after the
-controller callback. If the call ran but the expected insertion cannot be
-confirmed, reconcile the original operation before any retry. Independently
-observe the current selection before moving to the new page or writing.
-This adapter supplies no editor access to a separate application. The signed
-3.28 package and the enabled firmware profiles are unchanged.
+Keep one job alive per request until completion. The host serializes edits,
+journals the operation and requested UUID before dispatch, and retains any
+uncertain outcome across reconnects. A true return from `handleActive`
+means the handler took responsibility for the reply. Check the reply itself.
+
+- `InsertAfter` confirms the requested UUID and the complete page order.
+- `Observe` reads the selected page independently. If page A is still selected
+  after inserting C between A and B, the order is A, C, B and the selection is A.
+  Confirm selection of C before writing there.
+- `Reconcile` reads the current order and target presence without creating
+  another page. Presence alone cannot settle an uncertain operation.
+
+The separate Buddy service cannot use the editor’s Qt objects directly.
+The editor must host the endpoint. The signed 3.28 package and enabled
+firmware profiles are unchanged.
 
 ### Firmware and library measurements
 

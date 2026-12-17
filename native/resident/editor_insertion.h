@@ -2,7 +2,7 @@
 // For an editor host that already owns its Qt objects and can authorize an
 // edit. The host serializes requests and keeps the original journal and lease.
 #include "endpoint.h"
-#include "../rm2_3_28_0_172/reader_insertion_post_order.h"
+#include "../rm2_3_28_0_172/order_observation.h"
 #include <algorithm>
 #include <chrono>
 
@@ -32,17 +32,89 @@ public:
     };
     explicit EditorInsertion(QObject *parent = nullptr) : QObject(parent) {}
 
+    // One job per authenticated request. True means the handler owns the
+    // reply, not that the edit succeeded. The host retains its journal and
+    // supplies fresh permission for this specific operation.
+    bool handleActive(Endpoint &endpoint, Endpoint::Lease lease, Permit permit) {
+        if (!begin(endpoint, lease)) return false;
+        const QPointer<Endpoint> peer(&endpoint);
+        const auto reject = [peer, lease](quint8 reason) {
+            Frame reply;
+            reply.kind = 3;
+            reply.rejection = reason;
+            if (peer) peer->finish(lease, std::move(reply));
+            return true;
+        };
+        const auto &frame = lease->request();
+        if (frame.message != 2 || frame.kind > 2) return reject(0);
+
+        // Resolve the controller on the focused window's own engine for
+        // each read. Do not carry a borrowed document through the callback.
+        const QPointer<QQuickWindow> window(qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow()));
+        const QPointer<QQmlEngine> engine = window ? qmlEngine(window) : nullptr;
+        if (!window || !engine || !permit) return reject(3);
+        // The host's permission check may itself replace the active view.
+        permit = [window, engine, allowed = std::move(permit)] {
+            return allowed() && window && engine && !QCoreApplication::closingDown() &&
+                   QGuiApplication::focusWindow() == window && window->isActive() &&
+                   window->isVisible() && qmlEngine(window) == engine;
+        };
+        const View view{engine, [window, engine](const Permit &allowed, int ms, const Action &action) {
+            if (!window || !engine || qmlEngine(window) != engine) return reader_selected::Observation{};
+            return reader_selected::observeCreationJoin(window, allowed, ms, {}, action);
+        }};
+        if (frame.kind == 1) {
+            if (!insert(view, endpoint, lease, std::move(permit))) return reject(3);
+            return true;
+        }
+
+        const QPointer<EditorInsertion> self(this);
+        const Permit live = [self, peer, lease, permit = std::move(permit)] {
+            return self && peer && lease->active() && permit() && self && peer && lease->active();
+        };
+        rm2_3_28_0_172::OrderObservation order;
+        const auto sample = view.read(live, remainingMs(lease->deadline()),
+            [&](QObject *, QObject *document, QObject *, const QVariant &id,
+                const reader_selected::Observation &selected, const Permit &guard) {
+                order = rm2_3_28_0_172::observeOrder(engine, document, id, selected, guard);
+            });
+        // observeOrder checks permission under the selection guard. Calling
+        // host code after that guard expires could change the selected page.
+        if (!sample.observed || !sample.creationJoinObserved || !order.observed ||
+            !self || !peer || !peer->admits(lease)) return reject(3);
+        peer->finish(lease, rm2_3_28_0_172::observationReply(frame, std::move(order.facts)));
+        return true;
+    }
+
     // One instance per admitted InsertAfter. False means no dispatch. Once
     // started, loss of completion has the same unknown outcome as a lost reply.
     bool submit(View view, Endpoint &endpoint, Endpoint::Lease lease, Permit permit) {
-        using Witness = reader_joined_creation::Witness;
+        if (!begin(endpoint, lease)) return false;
+        return insert(std::move(view), endpoint, std::move(lease), std::move(permit));
+    }
+
+private:
+    bool started_ = false;
+
+    bool begin(Endpoint &endpoint, const Endpoint::Lease &lease) {
         if (!endpoint.admits(lease)) return false;
-        const auto &frame = lease->request();
-        const auto deadline = lease->deadline();
-        const QPointer<Endpoint> peer(&endpoint);
         auto *app = qobject_cast<QGuiApplication *>(QCoreApplication::instance());
         if (!app || QThread::currentThread() != app->thread() || thread() != app->thread() ||
-            started_ || !view.engine || !view.read || !permit || frame.message != 2 ||
+            started_ || QCoreApplication::closingDown()) return false;
+        started_ = true;
+        return true;
+    }
+
+    static int remainingMs(Clock::time_point deadline) {
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
+        return int(std::clamp<qint64>(ms.count(), 0, reader_selected::MaxObservationMs));
+    }
+
+    bool insert(View view, Endpoint &endpoint, Endpoint::Lease lease, Permit permit) {
+        using Witness = reader_joined_creation::Witness;
+        const auto &frame = lease->request();
+        const QPointer<Endpoint> peer(&endpoint);
+        if (!view.engine || !view.read || !permit || frame.message != 2 ||
             frame.kind != 1 || !validId(frame.operation) || !validId(frame.target) ||
             frame.facts.order.size() > 16 || !validFacts(frame.facts)) return false;
 
@@ -55,12 +127,8 @@ public:
         request.sourceIndex = request.expectedPages.indexOf(request.sourcePageId);
         if (!request.valid()) return false;
 
-        started_ = true;
         const QPointer<Witness> witness = new Witness(this);
-        const auto remaining = [deadline] {
-            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
-            return int(std::clamp<qint64>(ms.count(), 0, reader_selected::MaxObservationMs));
-        };
+        const auto remaining = [deadline = lease->deadline()] { return remainingMs(deadline); };
         const Permit live = [witness, engine = view.engine, peer, lease, permit = std::move(permit)] {
             return witness && engine && peer && lease->active() && permit() &&
                    witness && engine && peer && lease->active() && !QCoreApplication::closingDown();
@@ -106,15 +174,12 @@ public:
                 // Check the original peer after that code returns, even if Qt
                 // has not delivered a disconnect event yet.
                 const Permit authorized = [&] {
-                    return guard && guard() && live() && peer->admits(lease);
+                    return live() && guard && guard() && witness && peer && peer->admits(lease);
                 };
                 witness->submit(controller, document, id, source, request, authorized, remaining());
             });
         if (witness && submitted && !before.observed) witness->cancel(QStringLiteral("source-lost"));
         return submitted;
     }
-
-private:
-    bool started_ = false;
 };
 } // namespace remarkable::resident
