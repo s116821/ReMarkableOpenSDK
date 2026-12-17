@@ -6,6 +6,7 @@
 #include "../rm2_3_28_0_172/window_visual_capture.h"
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 
 namespace remarkable::resident {
 class EditorInsertion final : public QObject {
@@ -57,7 +58,11 @@ public:
         // each read. Do not carry a borrowed document through the callback.
         const QPointer<QQuickWindow> window(qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow()));
         const QPointer<QQmlEngine> engine = window ? qmlEngine(window) : nullptr;
-        if (!window || !engine || !permit) return reject(3);
+        if (!window || !engine || !permit) {
+            std::fprintf(stderr, "Buddy editor refused: %s\n",
+                         !window ? "focus-window" : !engine ? "qml-engine" : "permission");
+            return reject(3);
+        }
         // The host's permission check may itself replace the active view.
         permit = [window, engine, allowed = std::move(permit)] {
             return allowed() && window && engine && !QCoreApplication::closingDown() &&
@@ -91,7 +96,8 @@ public:
             return self && peer && lease->active() && permit() && self && peer && lease->active();
         };
         rm2_3_28_0_172::OrderObservation order;
-        const auto sample = view.read(live, remainingMs(lease->deadline()),
+        const int budget = remainingMs(lease->deadline());
+        const auto sample = view.read(live, budget,
             [&](QObject *, QObject *document, QObject *, const QVariant &id,
                 const reader_selected::Observation &selected, const Permit &guard) {
                 order = rm2_3_28_0_172::observeOrder(engine, document, id, selected, guard);
@@ -99,7 +105,17 @@ public:
         // observeOrder checks permission under the selection guard. Calling
         // host code after that guard expires could change the selected page.
         if (!sample.observed || !sample.creationJoinObserved || !order.observed ||
-            !self || !peer || !peer->admits(lease)) return reject(3);
+            !self || !peer || !peer->admits(lease)) {
+            // Local diagnostics only. Both observers supply fixed refusal codes.
+            // Keep the wire rejection and never log page data or object identities.
+            const char *stage = !sample.observed ? sample.refusalStage :
+                !sample.creationJoinObserved ? "document-join" : !order.observed ? "order" : "lease";
+            std::fprintf(stderr, "Buddy editor observation refused: stage=%s selection=%s order=%s budget_ms=%d remaining_ms=%d\n",
+                         stage, sample.refusal.isEmpty() ? "-" : qPrintable(sample.refusal),
+                         order.refusal.isEmpty() ? "-" : qPrintable(order.refusal),
+                         budget, remainingMs(lease->deadline()));
+            return reject(3);
+        }
         peer->finish(lease, rm2_3_28_0_172::observationReply(frame, std::move(order.facts)));
         return true;
     }
