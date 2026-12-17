@@ -100,7 +100,7 @@ The December 17 comparison found a change in how the editor loads. The
 [3.28 adapter](../../native/rm2_3_28_0_172/reader_native_worker_bridge.h)
 requires an `ET_EXEC` executable and assumes fixed locations. The 3.29 editor
 is a position-independent executable. It fails that requirement even though
-all 357 required imports resolve.
+the static check matched all 357 required strong imports to their providers.
 
 The page creation call itself still has the same declaration. Both editors'
 Qt metadata describe the following methods used by the
