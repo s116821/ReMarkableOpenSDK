@@ -147,6 +147,37 @@ The separate Buddy service cannot use the editor’s Qt objects directly.
 The editor must host the endpoint. The signed 3.28 package and enabled
 firmware profiles are unchanged.
 
+#### Development plugin for an opted-in editor
+
+[Qt's generic plugin interface](https://doc.qt.io/qt-6/qgenericplugin.html)
+lets an application explicitly request an additional plugin at startup through
+[QGuiApplication](https://doc.qt.io/qt-6/qguiapplication.html#QGuiApplication).
+The [Reader plugin](../../native/qt_editor/plugin.cpp) uses the key
+`buddyeditor`. Its specification is the absolute path of the supervising
+parent's private, single-use admission directory. The parent must verify the
+approved package, editor, device and firmware before starting the application.
+The plugin checks the executing image, its own library, the Qt version and the
+parent's admission before publishing the local socket. A failed admission
+leaves the application running without a Reader endpoint.
+
+Use the RM2 Qt 6.10.3 SDK on Linux. Set `QT_PROBE_SDK_ENV` to its environment
+setup file and `BUDDY_EDITOR_OUTPUT` to a fresh output directory. Run
+`sh native/qt_editor/build.sh` from the repository root. The build emits
+`remarkable-open-sdk-rm2-3.29.2.1-qt-editor.tar.gz` with
+`generic/libbuddyeditor.so`, `profile.json`, `SHA256SUMS` and the SDK license.
+The archive is a development input for a signed consumer package. The hosted
+check builds a separate plugin bound to its own Qt application.
+
+The authenticated parent can request source capture, a visual check,
+observation, insertion and reconciliation. A lost or indeterminate edit
+prevents a second insertion while reads remain available. The parent still
+owns the durable operation journal and verification of actual selection.
+
+A normal application start without the plugin request creates no endpoint.
+This build changes no startup configuration. A physical 3.29.2.1 run through
+the packaged application is still required to confirm startup, page creation,
+selection, writing and recovery.
+
 ### Firmware and library measurements
 
 The November 25, 2026 readback compared the running stock UI on an RM2 with the
@@ -161,9 +192,15 @@ process.
 | Stock UI executable (`xochitl`) | 22,046,100 bytes | 23,551,528 bytes |
 | Stock UI ELF type and flags | ARM32 `ET_EXEC`, no PIE flag | ARM32 `ET_DYN`, `DF_1_PIE` |
 | Stock UI SHA-256 | `071d85beef3ef2d4cc0e11002140b27b82a2cc04a2ed740a5669f591069b77df` | `dec257e07b443685a612a058119a88ede6dcba5365b81e265180785851ada6cc` |
+| Sync companion (`rm-sync`) | 3,409,308 bytes | 3,828,696 bytes |
+| Sync companion SHA-256 | `1caf6493cce2132af89a9377679c19005bef1c5b0e658f704f95b4fdbd07138c` | `9a21998b536a979ca0a9a8060bfc6e63c4999a7a61889f462bb9f1449bc27d3d` |
 | Qt Core version | `6.10.3` | `6.10.3` (loaded filename) |
 | Qt Core SHA-256 | `43b0e210d64e59b534490d78c4c82cc1d2958999b0969aa0f77e11a082704e5d` | `8ccfa91dce01fc1e215cde624fca22afb3c6903f673676e17d73af27b5869181` |
 | libc SHA-256 | `8d741a0db9727c97faebfd17e7f8409183c382241ff3d4c9b55a52e98d8dd832` | `6ca83a4beba7de5230f99e5ffd2570447ee66205e3540b32999606601af5142c` |
+
+The 3.29 sync companion matched the running process on December 17. Its
+service unit and drop-in still match the previous policy. Compare the
+executable independently before reusing a paired startup and recovery profile.
 
 The stock `xochitl.service` unit and its `xochitl-service-override.conf` drop-in
 both matched the previous policy byte for byte. The signed Buddy preview

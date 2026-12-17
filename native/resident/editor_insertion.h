@@ -2,7 +2,8 @@
 // For an editor host that already owns its Qt objects and can authorize an
 // edit. The host serializes requests and keeps the original journal and lease.
 #include "endpoint.h"
-#include "../rm2_3_28_0_172/order_observation.h"
+#include "../rm2_3_28_0_172/reader_source_capture.h"
+#include "../rm2_3_28_0_172/window_visual_capture.h"
 #include <algorithm>
 #include <chrono>
 
@@ -32,6 +33,10 @@ public:
     };
     explicit EditorInsertion(QObject *parent = nullptr) : QObject(parent) {}
 
+    // Keep an unconfirmed edit across client disconnects. An observation
+    // can establish presence, but cannot authorize a second submission.
+    bool unresolved() const { return unresolved_; }
+
     // One job per authenticated request. True means the handler owns the
     // reply, not that the edit succeeded. The host retains its journal and
     // supplies fresh permission for this specific operation.
@@ -46,7 +51,7 @@ public:
             return true;
         };
         const auto &frame = lease->request();
-        if (frame.message != 2 || frame.kind > 2) return reject(0);
+        if (frame.message != 2 || (frame.kind > 2 && frame.kind != 5 && frame.kind != 6)) return reject(0);
 
         // Resolve the controller on the focused window's own engine for
         // each read. Do not carry a borrowed document through the callback.
@@ -59,6 +64,19 @@ public:
                    QGuiApplication::focusWindow() == window && window->isActive() &&
                    window->isVisible() && qmlEngine(window) == engine;
         };
+        if (frame.kind == 5 || frame.kind == 6) {
+            const int ms = remainingMs(lease->deadline());
+            const Permit live = [peer, lease, permit] {
+                return peer && lease->active() && permit() && peer && lease->active();
+            };
+            if (ms < 1 || !live()) return reject(3);
+            using namespace rm2_3_28_0_172;
+            auto reply = frame.kind == 5
+                ? captureReply(captureSource(window, frame.facts, live, ms))
+                : captureVisual(window, live, ms);
+            if (peer && peer->admits(lease)) peer->finish(lease, std::move(reply));
+            return true;
+        }
         const View view{engine, [window, engine](const Permit &allowed, int ms, const Action &action) {
             if (!window || !engine || qmlEngine(window) != engine) return reader_selected::Observation{};
             return reader_selected::observeCreationJoin(window, allowed, ms, {}, action);
@@ -95,6 +113,7 @@ public:
 
 private:
     bool started_ = false;
+    bool unresolved_ = false;
 
     bool begin(Endpoint &endpoint, const Endpoint::Lease &lease) {
         if (!endpoint.admits(lease)) return false;
@@ -136,7 +155,7 @@ private:
         if (!live() || !witness->prepare(view.engine) || !live()) return false;
 
         connect(witness, &Witness::finished, witness,
-            [witness, view, request, remaining, live, peer, lease] {
+            [self = QPointer<EditorInsertion>(this), witness, view, request, remaining, live, peer, lease] {
                 const auto result = witness->snapshot();
                 Frame reply;
                 reply.kind = 4; // An attempted edit without matching evidence is indeterminate.
@@ -161,7 +180,9 @@ private:
                         for (const auto &id : order.ids) reply.facts.order.push_back(QUuid(id).toRfc4122());
                     }
                 }
-                if (witness && peer) peer->finish(lease, std::move(reply));
+                const bool known = reply.kind != 4;
+                const bool sent = witness && peer && peer->finish(lease, std::move(reply));
+                if (self && (!result.attempted || (known && sent))) self->unresolved_ = false;
             }, Qt::SingleShotConnection);
 
         bool submitted = false;
@@ -170,6 +191,7 @@ private:
                 const reader_selected::Observation &source, const Permit &guard) {
                 if (submitted || !live()) return;
                 submitted = true;
+                unresolved_ = true;
                 // A document getter can run host code before the final call.
                 // Check the original peer after that code returns, even if Qt
                 // has not delivered a disconnect event yet.

@@ -1,5 +1,6 @@
 // Real authenticated local endpoint + dispatcher, owned executor boundary.
 #include "mutation_backend.h"
+#include "../resident/activation.h"
 #include "../resident/editor_insertion.h"
 #define READER_JOINED_CREATION_OWNED_CLASSES_ONLY
 #include "reader_joined_creation_witness_fixture.cpp"
@@ -7,6 +8,9 @@
 #include "reader_selected_view_fixture.cpp"
 #include <QTemporaryDir>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QProcess>
+#include <QSocketNotifier>
 #include <cstdio>
 using namespace remarkable;
 using namespace remarkable::rm2_3_28_0_172;
@@ -14,14 +18,20 @@ namespace {
 unsigned checks=0;
 void check(bool v,const char*why){++checks;if(!v)qFatal("backend %u: %s",checks,why);}
 void pump(int ms=5){QElapsedTimer t;t.start();do{QCoreApplication::processEvents(QEventLoop::AllEvents,1);QThread::msleep(1);}while(t.elapsed()<ms);}
-template<class F>void until(F predicate){QElapsedTimer t;t.start();while(!predicate()&&t.elapsed()<2000)pump();check(predicate(),"bounded delivery");}
+template<class F>void until(F predicate, const char *why = "bounded delivery", int timeout = 2000){
+    QElapsedTimer timer;timer.start();
+    while(!predicate()){
+        if(timer.elapsed()>=timeout)qFatal("%s",why);
+        pump();
+    }
+}
 resident::EndpointConfig endpointConfig(const QString &directory){
     resident::EndpointConfig c;c.directory=directory;c.peerUid=::geteuid();c.peerPid=::getpid();c.peerStart=resident::processStart(c.peerPid);c.operationBudgetMs=300;
     resident::detail::Writer w;w.bytes=QByteArray(32,1)+QByteArray(32,2)+QByteArray(32,3)+resident::bootIdentity();
     w.number<quint32>(quint32(c.peerPid));w.number<quint64>(c.peerStart);w.bytes+=QByteArray(16,4);c.runtime=w.bytes;return c;
 }
-resident::Frame receive(QLocalSocket &socket){resident::Decoder decoder;std::optional<resident::Frame> frame;
-    until([&]{if(socket.bytesAvailable()){auto r=decoder.feed(socket.read(resident::MaxFrame+4));check(!r.error,"valid response");if(r.frame)frame=r.frame;}return bool(frame);});return *frame;
+resident::Frame receive(QLocalSocket &socket, int timeout = 2000){resident::Decoder decoder;std::optional<resident::Frame> frame;
+    until([&]{if(socket.bytesAvailable()){auto r=decoder.feed(socket.read(resident::MaxFrame+4));check(!r.error,"valid response");if(r.frame)frame=r.frame;}return bool(frame);},"bounded response delivery",timeout);return *frame;
 }
 resident::Frame request(){
     resident::Frame r;r.message=2;r.kind=1;r.operation=QByteArray(16,7);r.facts.document=QByteArray(16,8);
@@ -31,16 +41,177 @@ reader_insertion_entry::Result good(const reader_insertion_entry::Config &config
     reader_insertion_entry::Result r;r.finished=r.observed=r.postOrder.observed=true;
     r.postOrder.ids=config.request.expectedPages;r.postOrder.ids.insert(config.request.sourceIndex+1,config.request.targetPageId);return r;
 }
+
+using EditorView = SelectedViewFixture<QmlDocumentWrapper>;
+void prepareEditor(EditorView &view, Library &library, xofm::libs::library::DocumentController &controller,
+                   const reader_insertion_entry::Config &config, bool wrongTarget = false) {
+    auto &doc = view.document;
+    doc.key.text = config.request.documentId;
+    doc.pages = config.request.expectedPages;
+    view.controller.setPageId(config.request.sourcePageId);
+    check(view.reader->setProperty("currentPage", config.request.sourceIndex), "select source in QML");
+    controller.setLibrary(&library);
+    library.result = &doc;
+    view.engine.rootContext()->setContextProperty("externalCreation", &controller);
+    until([&] { return QGuiApplication::focusWindow() == &view.window && view.window.isActive(); });
+    controller.onCall = [&view, &controller, &config, wrongTarget] {
+        check(controller.lastId == view.document.key &&
+              controller.index == config.request.sourceIndex + 1 &&
+              controller.target == config.request.targetPageId, "requested middle position and ID");
+        view.document.pages.insert(controller.index, wrongTarget ?
+            QUuid::fromRfc4122(QByteArray(16, 13)).toString(QUuid::WithoutBraces) : controller.target);
+        emit view.document.pageCountChanged();
+        emit view.document.pageMapChanged();
+    };
+}
+
+int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config &config) {
+    Library library;
+    xofm::libs::library::DocumentController controller;
+    EditorView view;
+    view.window.resize(100, 100);
+    prepareEditor(view, library, controller, config);
+    QSocketNotifier input(STDIN_FILENO, QSocketNotifier::Read);
+    QObject::connect(&input, &QSocketNotifier::activated, &app, [&] {
+        char byte;
+        check(::read(STDIN_FILENO, &byte, 1) == 0, "fixture parent closes its input");
+        app.quit();
+    });
+    std::puts("editor-ready");
+    std::fflush(stdout);
+    const int status = app.exec();
+    auto order = config.request.expectedPages;
+    order.insert(config.request.sourceIndex + 1, config.request.targetPageId);
+    check(controller.calls == 1 && view.document.pages == order, "exactly one editor insertion");
+    return status;
+}
+
+QByteArray fileDigest(const QString &path) {
+    QFile file(path);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    check(file.open(QIODevice::ReadOnly) && hash.addData(&file), "hash hosted editor artifact");
+    return hash.result();
+}
+
+void hostedEditor(const QString &root, const resident::Frame &original, int sourceIndex) {
+    QTemporaryDir directory(QStringLiteral("/tmp/buddy-editor-test-XXXXXX"));
+    check(directory.isValid(), "owned editor admission directory");
+    const auto executable = QCoreApplication::applicationFilePath();
+    const auto hashes = fileDigest(root + "/profile.json") + fileDigest(executable) +
+        fileDigest(root + "/generic/libbuddyeditor.so");
+    const auto boot = resident::bootIdentity();
+    const QByteArray admissionId(16, 7);
+    const auto parentStart = resident::processStart(::getpid());
+    check(boot.size() == 16 && parentStart > 0 && resident::bootMilliseconds() > 0, "current host identity");
+    resident::detail::Writer admission;
+    admission.bytes = "RSDKACT1" + hashes + boot + admissionId;
+    admission.number<quint32>(::geteuid());
+    admission.number<quint32>(::getpid());
+    admission.number<quint64>(parentStart);
+    admission.number<quint64>(resident::bootMilliseconds() + 30000);
+    admission.number<quint32>(5000);
+    admission.number<quint32>(0);
+    QFile file(directory.filePath("admission.bin"));
+    check(admission.bytes.size() == 168 && file.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
+          file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) &&
+          file.write(admission.bytes) == 168 && file.flush(), "write one-use editor admission");
+    file.close();
+
+    QProcess editor;
+    editor.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+    editor.start(executable, {"--hosted-editor-child", "-plugin", "buddyeditor:" + directory.path()});
+    check(editor.waitForStarted(5000), "start owned Qt editor fixture");
+    const auto pid = editor.processId();
+    QByteArray output;
+    const auto socketPath = directory.filePath("sdk.sock");
+    const auto socketName = QFile::encodeName(socketPath);
+    until([&] {
+        output += editor.readAllStandardOutput();
+        check(editor.state() != QProcess::NotRunning, "editor stays alive during startup");
+        struct stat status{};
+        return output.contains("editor-ready\n") &&
+            ::lstat(socketName.constData(), &status) == 0 && S_ISSOCK(status.st_mode);
+    }, "editor initializes and publishes its admitted socket", 8000);
+    check(QFile::exists(directory.filePath("admission.consumed")), "editor consumed its one-use admission");
+
+    resident::detail::Writer identity;
+    identity.bytes = hashes + boot;
+    const auto childStart = resident::processStart(pid);
+    check(pid > 1 && childStart > 0, "current editor identity");
+    identity.number<quint32>(quint32(pid));
+    identity.number<quint64>(childStart);
+    identity.bytes += admissionId;
+    QLocalSocket peer;
+    peer.connectToServer(socketPath);
+    until([&] { return peer.state() == QLocalSocket::ConnectedState; });
+    resident::Frame hello;
+    hello.runtime = identity.bytes;
+    hello.client = QByteArray(16, 5);
+    hello.server = QByteArray(16, 0);
+    hello.operation = QByteArray(16, 6);
+    check(peer.write(resident::encode(hello)) > 0, "send hosted editor hello");
+    const auto ready = receive(peer);
+    check(ready.message == 1 && ready.runtime == hello.runtime && ready.client == hello.client &&
+          ready.operation == hello.operation && resident::validId(ready.server), "authenticated editor ready");
+
+    auto exchange = [&](quint8 kind, quint64 sequence) {
+        auto call = original;
+        call.kind = kind;
+        call.sequence = sequence;
+        call.runtime = ready.runtime;
+        call.client = ready.client;
+        call.server = ready.server;
+        if (kind == 0) {
+            call.operation = QByteArray(16, char(20 + sequence));
+            call.target.clear();
+            call.facts = {};
+        } else if (kind == 5) {
+            call.operation = QByteArray(16, char(20 + sequence));
+            call.target.clear();
+        }
+        check(peer.write(resident::encode(call)) > 0, "send hosted editor request");
+        const auto reply = receive(peer, 6000);
+        check(reply.message == 3 && reply.requestDigest == resident::fingerprint(call) && reply.operation == call.operation &&
+              reply.sequence == call.sequence && reply.runtime == call.runtime && reply.client == call.client &&
+              reply.server == call.server, "hosted editor reply matches its request");
+        return reply;
+    };
+    const auto before = exchange(0, 1);
+    check(before.kind == 0 && sameFacts(before.facts, original.facts), "observe original editor selection and order");
+    const auto captured = exchange(5, 2);
+    check(captured.kind == 7 && sameFacts(captured.facts, original.facts) &&
+          resident::validCapture(captured.facts, captured.capture), "capture the original editor selection");
+    auto expected = original.facts;
+    expected.order.insert(expected.order.begin() + sourceIndex + 1, original.target);
+    const auto inserted = exchange(1, 3);
+    check(inserted.kind == 1 && inserted.target == original.target &&
+          inserted.facts.document == expected.document && inserted.facts.order == expected.order,
+          "Qt plugin inserts the exact middle page");
+    const auto selected = exchange(0, 4);
+    check(selected.kind == 0 && sameFacts(selected.facts, expected), "editor observes source selection after insertion");
+    const auto reconciled = exchange(2, 5);
+    check(reconciled.kind == 2 && reconciled.targetPresent && sameFacts(reconciled.facts, expected),
+          "editor reconciles the exact insertion");
+    peer.disconnectFromServer();
+    editor.closeWriteChannel();
+    check(editor.waitForFinished(5000) && editor.exitStatus() == QProcess::NormalExit &&
+          editor.exitCode() == 0, "owned editor exits after one insertion");
+    struct stat leftover{};
+    check(::lstat(socketName.constData(), &leftover) != 0 && errno == ENOENT, "editor retired its socket");
+}
 }
 int main(int argc,char **argv){
     QGuiApplication app(argc,argv);
     registerSelectedViewFixture();
     qRegisterMetaType<entry::Id>("entry::Id");
     QMetaType::registerConverter<entry::Id, QString>([](const entry::Id &id) { return id.text; });
-    QQmlEngine engine; QQuickWindow window;
-    QQmlEngine::setContextForObject(&window,engine.rootContext());window.show();window.requestActivate();pump();
     const auto original=request();const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(1);
     const auto config=mutationConfig(original,deadline);check(bool(config),"valid historical config");
+    const auto args = app.arguments();
+    if (args.contains("--hosted-editor-child")) return hostedEditorChild(app, *config);
+    const bool hosted = args.size() == 3 && args[1] == "--hosted-editor-plugin";
+    QQmlEngine engine; QQuickWindow window;
+    QQmlEngine::setContextForObject(&window,engine.rootContext());window.show();window.requestActivate();pump();
     check(config->absoluteDeadline==deadline&&config->wantConditionalForward&&!config->wantTargetAcquisition&&config->request.sourceIndex==1,"original deadline and exact source");
     check(mutationReply(original,good(*config)).kind==1,"exact observed after-order");
     for(unsigned mode=0;mode<9;++mode){auto r=good(*config);
@@ -68,6 +239,7 @@ int main(int argc,char **argv){
         check(!mutationConfig(r,deadline),"invalid or unsupported request refuses conversion");
     }
     for(const QByteArray mode:{"normal","unknown","before-dispatch","executor-refusal","capacity","deadline","disconnect","destroy","selection-disabled","editor","editor-other-id","editor-no-permission"}){
+        if (hosted && mode == "editor") continue;
         QTemporaryDir directory;check(directory.isValid(),"owned directory");auto c=endpointConfig(directory.path());
         unsigned starts=0;reader_insertion_entry::Config frozen;QByteArray nonce;reader_insertion_entry::Permit permit;
         reader_worker_native::ResidentMutation::Completion complete;
@@ -75,31 +247,14 @@ int main(int argc,char **argv){
             ++starts;check(w==&window&&p(),"fresh window and live lease");frozen=std::move(cfg);nonce=std::move(n);permit=std::move(p);complete=std::move(done);return mode!="before-dispatch";
         },[&]{return mode=="capacity";});
         QPointer<MutationBackend> guarded(backend);std::chrono::steady_clock::time_point leaseDeadline;
-        std::unique_ptr<SelectedViewFixture<QmlDocumentWrapper>> view;
+        std::unique_ptr<EditorView> view;
         Library library;
         xofm::libs::library::DocumentController controller;
         std::unique_ptr<resident::EditorInsertion> job;
         const bool editor = mode.startsWith("editor");
         if (editor) {
-            view = std::make_unique<SelectedViewFixture<QmlDocumentWrapper>>();
-            auto &doc = view->document;
-            doc.key.text = config->request.documentId;
-            doc.pages = config->request.expectedPages;
-            view->controller.setPageId(config->request.sourcePageId);
-            check(view->reader->setProperty("currentPage", config->request.sourceIndex), "select source in QML");
-            controller.setLibrary(&library);
-            library.result = &doc;
-            view->engine.rootContext()->setContextProperty("externalCreation", &controller);
-            until([&] { return QGuiApplication::focusWindow() == &view->window && view->window.isActive(); });
-            controller.onCall = [&] {
-                check(controller.lastId == view->document.key &&
-                      controller.index == config->request.sourceIndex + 1 &&
-                      controller.target == config->request.targetPageId, "requested middle position and ID");
-                view->document.pages.insert(controller.index, mode == "editor" ? controller.target :
-                    QUuid::fromRfc4122(QByteArray(16, 13)).toString(QUuid::WithoutBraces));
-                emit view->document.pageCountChanged();
-                emit view->document.pageMapChanged();
-            };
+            view = std::make_unique<EditorView>();
+            prepareEditor(*view, library, controller, *config, mode != "editor");
         }
         resident::Endpoint server(c,[&](auto lease){
             leaseDeadline=lease->deadline();
@@ -151,7 +306,7 @@ int main(int argc,char **argv){
                       reconciled.facts.order == expected && controller.calls == 1,
                       "Reconcile finds the target without submitting again");
             } else if (mode == "editor-other-id") {
-                check(reply.kind == 4, "other inserted ID stays indeterminate");
+                check(reply.kind == 4 && job->unresolved(), "other inserted ID keeps the edit unsettled");
             } else {
                 check(reply.kind == 3 && view->document.pages == config->request.expectedPages,
                       "missing host permission refuses without changing the document");
@@ -185,5 +340,6 @@ int main(int argc,char **argv){
         }
         delete backend;complete={};permit={};
     }
+    if (hosted) hostedEditor(args[2], original, config->request.sourceIndex);
     std::printf("resident mutation backend: %u checks PASS\n",checks);
 }
