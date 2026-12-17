@@ -5,7 +5,6 @@
 #include "reader_retirement_scope.h"
 #define READER_JOINED_CREATION_OWNED_CLASSES_ONLY
 #include "reader_joined_creation_witness_fixture.cpp"
-#include "../resident/editor_insertion.h"
 #include <QSemaphore>
 #include <QTextStream>
 #include <deque>
@@ -644,52 +643,6 @@ void scenario(const QByteArray &mode,bool useSlot=false) {
     QTextStream(stdout) << "PASS " << mode << '\n';
 }
 }
-// The host supplies only Qt document objects. No private worker or native
-// profile participates in this path, including the callback and order check.
-static void editorInsertion() {
-    using namespace remarkable::resident;
-    for (const bool wrongId : {false, true}) {
-        QQmlEngine engine;
-        QmlDocumentWrapper doc;
-        Controller controller;
-        const auto request = requestFor(doc);
-        Frame frame;
-        frame.message = 2;
-        frame.kind = 1;
-        frame.operation = QUuid::createUuid().toRfc4122();
-        frame.facts.document = QUuid(request.documentId).toRfc4122();
-        frame.facts.page = QUuid(request.sourcePageId).toRfc4122();
-        frame.target = QUuid(request.targetPageId).toRfc4122();
-        for (const auto &id : doc.pages) frame.facts.order.push_back(QUuid(id).toRfc4122());
-        controller.onCall = [&] {
-            check(controller.index == request.sourceIndex + 1 && controller.target == request.targetPageId,
-                  "controller receives the exact neighbor position and requested ID");
-            doc.pages.insert(controller.index, wrongId ? QUuid::createUuid().toString(QUuid::WithoutBraces) : controller.target);
-        };
-        EditorInsertion::View view{&engine, [&](const auto &permit, int, const auto &action) {
-            auto source = beforeFor(request);
-            source.pageCount = doc.pages.size(); // Selection deliberately stays on the original.
-            action(nullptr, &doc, &controller, QVariant::fromValue(doc.key), source, permit);
-            return source;
-        }};
-        EditorInsertion job;
-        std::optional<Frame> reply;
-        const auto run = [&] {
-            return job.start(view, frame, EditorInsertion::Clock::now() + std::chrono::seconds(2),
-                [] { return true; }, [&](Frame result) { reply = std::move(result); });
-        };
-        check(run() && !run() && !reply && controller.calls == 1, "one dispatch, no success before callback");
-        pump();
-        check(reply && reply->kind == (wrongId ? 4 : 1), "different UUID stays indeterminate");
-        if (!wrongId) {
-            auto expected = frame.facts.order;
-            expected.insert(expected.begin() + request.sourceIndex + 1, frame.target);
-            check(reply->target == frame.target && reply->facts.document == frame.facts.document &&
-                  reply->facts.order == expected, "inserted target preserves both original neighbors");
-        }
-    }
-}
-
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     qRegisterMetaType<entry::Id>("entry::Id");
@@ -723,8 +676,6 @@ int main(int argc, char **argv) {
     checks=0;
     permitRevocation(false);permitRevocation(true);
     QTextStream(stdout)<<"PASS permit revocation coordinator checks="<<checks<<'\n';
-    editorInsertion();
-    QTextStream(stdout)<<"PASS host document controller middle insertion and mismatched UUID\n";
 #if defined(__arm__)
     checks=0;
     for(const QByteArray mode:{"conditional-middle","zero-probe","cancel-probe","delete-probe","delete-resolve","delete-acquire"})scenario(mode,true);

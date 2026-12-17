@@ -14,6 +14,7 @@ for header in reader_request_retirement reader_insertion_guard_entry reader_sele
     "$moc" "$root/$header.h" -o "$out/moc_$header.cpp"
 done
 "$moc" "$root/qt_qml_creation_bridge.h" -o "$out/qt_qml_creation_bridge.moc"
+"$moc" "$root/reader_joined_creation_witness_fixture.cpp" -o "$out/reader_joined_creation_witness_fixture.moc"
 sanitize=
 if [ "${MUTATION_BACKEND_SANITIZERS:-0}" = 1 ]; then sanitize='-fsanitize=address,undefined -fno-omit-frame-pointer -no-pie'; fi
 ${CXX:-c++} --version > "$out/compiler.txt"

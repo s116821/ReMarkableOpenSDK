@@ -126,10 +126,10 @@ or that the editor accepts the UUID. Verify those behaviors in the
 An editor host that already owns the active window and controller can use
 [`EditorInsertion`](../../native/resident/editor_insertion.h) for an admitted
 `InsertAfter`. On the GUI thread, give `View::fromWindow` those objects.
-Pass the view, request frame, original deadline, live edit permission and
-completion callback to `start`. Use one job per journaled operation. The host
-must serialize edits and keep the job alive through completion. Return the
-result through the original endpoint lease.
+Pass the view, endpoint, incoming request lease and live edit permission to
+`submit`. Use one job per journaled operation. The host must serialize edits
+and keep the job alive through completion. A false return means no dispatch.
+The job uses the lease's deadline and returns its result through that endpoint.
 
 The job uses the requested UUID and checks the complete order after the
 controller callback. If the call ran but the expected insertion cannot be

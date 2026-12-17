@@ -1,5 +1,8 @@
 // Real authenticated local endpoint + dispatcher, owned executor boundary.
 #include "mutation_backend.h"
+#include "../resident/editor_insertion.h"
+#define READER_JOINED_CREATION_OWNED_CLASSES_ONLY
+#include "reader_joined_creation_witness_fixture.cpp"
 #include <QTemporaryDir>
 #include <QElapsedTimer>
 #include <cstdio>
@@ -29,6 +32,8 @@ reader_insertion_entry::Result good(const reader_insertion_entry::Config &config
 }
 int main(int argc,char **argv){
     QGuiApplication app(argc,argv);QQmlEngine engine;QQuickWindow window;
+    qRegisterMetaType<entry::Id>("entry::Id");
+    QMetaType::registerConverter<entry::Id, QString>([](const entry::Id &id) { return id.text; });
     QQmlEngine::setContextForObject(&window,engine.rootContext());window.show();window.requestActivate();pump();
     const auto original=request();const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(1);
     const auto config=mutationConfig(original,deadline);check(bool(config),"valid historical config");
@@ -58,7 +63,7 @@ int main(int argc,char **argv){
         if(mode==4){r.facts.order.clear();for(int i=1;i<=17;++i)r.facts.order.push_back(QByteArray(16,char(i)));r.facts.page=r.facts.order[0];r.target=QByteArray(16,80);}
         check(!mutationConfig(r,deadline),"invalid or unsupported request refuses conversion");
     }
-    for(const QByteArray mode:{"normal","unknown","before-dispatch","executor-refusal","capacity","deadline","disconnect","destroy","selection-disabled"}){
+    for(const QByteArray mode:{"normal","unknown","before-dispatch","executor-refusal","capacity","deadline","disconnect","destroy","selection-disabled","editor","editor-other-id"}){
         QTemporaryDir directory;check(directory.isValid(),"owned directory");auto c=endpointConfig(directory.path());
         unsigned starts=0;reader_insertion_entry::Config frozen;QByteArray nonce;reader_insertion_entry::Permit permit;
         reader_worker_native::ResidentMutation::Completion complete;
@@ -66,7 +71,37 @@ int main(int argc,char **argv){
             ++starts;check(w==&window&&p(),"fresh window and live lease");frozen=std::move(cfg);nonce=std::move(n);permit=std::move(p);complete=std::move(done);return mode!="before-dispatch";
         },[&]{return mode=="capacity";});
         QPointer<MutationBackend> guarded(backend);std::chrono::steady_clock::time_point leaseDeadline;
-        resident::Endpoint server(c,[&](auto lease){leaseDeadline=lease->deadline();if(guarded)guarded->submit(std::move(lease));});
+        QmlDocumentWrapper doc;
+        xofm::libs::library::DocumentController controller;
+        resident::EditorInsertion insertion;
+        const bool editor = mode.startsWith("editor");
+        if (editor) {
+            doc.key.text = config->request.documentId;
+            doc.pages = config->request.expectedPages;
+            controller.onCall = [&] {
+                check(controller.index == config->request.sourceIndex + 1 &&
+                      controller.target == config->request.targetPageId, "requested middle position and ID");
+                doc.pages.insert(controller.index, mode == "editor" ? controller.target :
+                                 QUuid::createUuid().toString(QUuid::WithoutBraces));
+            };
+        }
+        resident::Endpoint server(c,[&](auto lease){
+            leaseDeadline=lease->deadline();
+            if (!editor) { if(guarded)guarded->submit(std::move(lease)); return; }
+            resident::EditorInsertion::View view{&engine, [&](const auto &allowed, int, const auto &action) {
+                reader_selected::Observation source;
+                source.observed = source.creationJoinObserved = source.mapCoherent = source.ready = true;
+                source.loading = source.pageError = source.documentError = source.awaitingTiles = source.pendingTiles = source.working = false;
+                source.documentId = doc.key.text;
+                source.pageCount = doc.pages.size();
+                source.pageIndex = config->request.sourceIndex; // Selection remains on the original.
+                source.pageId = doc.pages[source.pageIndex];
+                action(nullptr, &doc, &controller, QVariant::fromValue(doc.key), source, allowed);
+                return source;
+            }};
+            check(insertion.submit(view, server, lease, [] { return true; }), "host accepted editor request");
+            check(!insertion.submit(view, server, lease, [] { return true; }), "no repeated dispatch");
+        });
         check(backend->attach(&server)&&server.start(),"endpoint attached and admitted");QLocalSocket peer;
         peer.connectToServer(c.directory+"/sdk.sock");until([&]{return peer.state()==QLocalSocket::ConnectedState;});
         resident::Frame hello;hello.runtime=c.runtime;hello.client=QByteArray(16,5);hello.server=QByteArray(16,0);hello.operation=QByteArray(16,6);
@@ -74,7 +109,20 @@ int main(int argc,char **argv){
         auto call=original;call.runtime=ready.runtime;call.client=ready.client;call.server=ready.server;call.sequence=1;
         if(mode=="selection-disabled"){call.kind=3;call.target=call.facts.order[2];}
         check(peer.write(resident::encode(call))>0,"mutation sent");
-        if(mode=="selection-disabled"){
+        if (editor) {
+            const auto reply = receive(peer);
+            check(controller.calls == 1 && !starts, "one controller call without the private worker");
+            check(reply.requestDigest == resident::fingerprint(call) && reply.operation == call.operation &&
+                  reply.sequence == call.sequence, "response on the same editor request");
+            auto expected = call.facts.order;
+            expected.insert(expected.begin() + config->request.sourceIndex + 1, call.target);
+            if (mode == "editor") {
+                check(reply.kind == 1 && reply.target == call.target && reply.facts.document == call.facts.document &&
+                      reply.facts.order == expected, "middle insertion preserves the original pages");
+            } else {
+                check(reply.kind == 4, "other inserted ID stays indeterminate");
+            }
+        } else if(mode=="selection-disabled"){
             const auto reply=receive(peer);check(reply.kind==3&&reply.rejection==0&&!starts,"unqualified selection is unsupported without insertion dispatch");
             check(reply.requestDigest==resident::fingerprint(call)&&reply.operation==call.operation,"disabled selection retains exact request correlation");
         }else if(mode=="capacity"){

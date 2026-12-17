@@ -1,7 +1,7 @@
 #pragma once
 // For an editor host that already owns its Qt objects and can authorize an
 // edit. The host serializes requests and keeps the original journal and lease.
-#include "wire.h"
+#include "endpoint.h"
 #include "../rm2_3_28_0_172/reader_insertion_post_order.h"
 #include <algorithm>
 #include <chrono>
@@ -30,17 +30,19 @@ public:
                 }};
         }
     };
-    using Finish = std::function<void(Frame)>;
-
     explicit EditorInsertion(QObject *parent = nullptr) : QObject(parent) {}
 
     // One instance per admitted InsertAfter. False means no dispatch. Once
     // started, loss of completion has the same unknown outcome as a lost reply.
-    bool start(View view, const Frame &frame, Clock::time_point deadline, Permit permit, Finish finish) {
+    bool submit(View view, Endpoint &endpoint, Endpoint::Lease lease, Permit permit) {
         using Witness = reader_joined_creation::Witness;
+        if (!endpoint.admits(lease)) return false;
+        const auto &frame = lease->request();
+        const auto deadline = lease->deadline();
+        const QPointer<Endpoint> peer(&endpoint);
         auto *app = qobject_cast<QGuiApplication *>(QCoreApplication::instance());
         if (!app || QThread::currentThread() != app->thread() || thread() != app->thread() ||
-            started_ || !view.engine || !view.read || !permit || !finish || frame.message != 2 ||
+            started_ || !view.engine || !view.read || !permit || frame.message != 2 ||
             frame.kind != 1 || !validId(frame.operation) || !validId(frame.target) ||
             frame.facts.order.size() > 16 || !validFacts(frame.facts)) return false;
 
@@ -59,14 +61,14 @@ public:
             const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
             return int(std::clamp<qint64>(ms.count(), 0, reader_selected::MaxObservationMs));
         };
-        const Permit live = [witness, engine = view.engine, deadline, permit = std::move(permit)] {
-            return witness && engine && Clock::now() < deadline && permit() &&
-                   witness && engine && Clock::now() < deadline && !QCoreApplication::closingDown();
+        const Permit live = [witness, engine = view.engine, peer, lease, permit = std::move(permit)] {
+            return witness && engine && peer && lease->active() && permit() &&
+                   witness && engine && peer && lease->active() && !QCoreApplication::closingDown();
         };
         if (!live() || !witness->prepare(view.engine) || !live()) return false;
 
         connect(witness, &Witness::finished, witness,
-            [witness, view, request, remaining, live, finish = std::move(finish)] {
+            [witness, view, request, remaining, live, peer, lease] {
                 const auto result = witness->snapshot();
                 Frame reply;
                 reply.kind = 4; // An attempted edit without matching evidence is indeterminate.
@@ -91,8 +93,8 @@ public:
                         for (const auto &id : order.ids) reply.facts.order.push_back(QUuid(id).toRfc4122());
                     }
                 }
-                if (witness) finish(std::move(reply));
-            });
+                if (witness && peer) peer->finish(lease, std::move(reply));
+            }, Qt::SingleShotConnection);
 
         bool submitted = false;
         const auto before = view.read(live, remaining(),

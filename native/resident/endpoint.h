@@ -338,5 +338,10 @@ private:
         const QPointer<Endpoint> self(this);const QPointer<QLocalSocket> original(peer_);const auto generation=connectionGeneration_;
         try {submit(lease);} catch(...) {if(self&&original&&self->peer_==original&&self->connectionGeneration_==generation)self->retireConnection("backend-exception");}
     }
+public:
+    // Check the origin of an incoming lease before an editor acts on it.
+    bool admits(const Lease &lease) const {
+        return gui() && pending_ && lease.get()==pending_.get() && lease->active() && peerCurrent();
+    }
 };
 }
