@@ -121,6 +121,23 @@ These declarations alone cannot show that Buddy can reach the live controller
 or that the editor accepts the UUID. Verify those behaviors in the
 [middle insertion test](#qualify-the-next-firmware-update).
 
+#### Using the document controller from a Qt host
+
+An editor host that already owns the active window and controller can use
+[`EditorInsertion`](../../native/resident/editor_insertion.h) for an admitted
+`InsertAfter`. On the GUI thread, give `View::fromWindow` those objects.
+Pass the view, endpoint, incoming request lease and live edit permission to
+`submit`. Use one job per journaled operation. The host must serialize edits
+and keep the job alive through completion. A false return means no dispatch.
+The job uses the lease's deadline and returns its result through that endpoint.
+
+The job uses the requested UUID and checks the complete order after the
+controller callback. If the call ran but the expected insertion cannot be
+confirmed, reconcile the original operation before any retry. Independently
+observe the current selection before moving to the new page or writing.
+This adapter supplies no editor access to a separate application. The signed
+3.28 package and the enabled firmware profiles are unchanged.
+
 ### Firmware and library measurements
 
 The November 25, 2026 readback compared the running stock UI on an RM2 with the
