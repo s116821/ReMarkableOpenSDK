@@ -78,7 +78,7 @@ off-device. Neither check substitutes for installed feature acceptance.
 | Existing neighbor | On 3.29.2.1 a witnessed forward turn in a two-page notebook updated its saved page UUID. The pointer persisted after exit to **My files**. The SDK's [Next contract](../../src/navigation.rs) requires an existing adjacent target. |
 | Stock last-page creation | On December 9, two stock swipes from a one-page notebook on 3.29.2.1 left page 2 visibly open. The saved order added exactly one adjacent UUID. The saved selection and index agreed, the original ink digest matched, and the new Blank page had a regular 424-byte scene. In an off-tablet check, Buddy recognized the original saved scene as ink, refused it as a blank destination, and accepted the adjacent saved scene as blank. [Buddy scene parser](https://github.com/s116821/ReMarkableBuddies/blob/fb9b7c47b006c86a3939f5c4a8dafb60b80377dd/src/device/native_text.rs#L372-L385) |
 | Middle insertion | The signed 3.28.0.172 Buddy trial inserted and wrote one adjacent note page in an annotated PDF, preserving the five original pages. The new firmware has no qualified SDK middle-insertion result. |
-| Installed Buddy on 3.29.2.1 | The 3.28 package refused this firmware before transfer. The signed [pre1 preview](https://github.com/s116821/ReMarkableBuddies/actions/runs/48610307073) started successfully. On [pre3](https://github.com/s116821/ReMarkableBuddies/actions/runs/48965885312), the service received the hold on page 1 and stopped at the unbound neighbor before navigation or a model call. The [updated Buddy logic](https://github.com/s116821/ReMarkableBuddies/pull/527) recognizes the new order when supplied. The [stock swipe](https://github.com/s116821/ReMarkableBuddies/blob/50e2e3c38081c23f87910f8ca412b0ce5a7038ff/src/device/stock_notebook.rs#L219-L231) can only append at the end. The missing step is invoking Add page from the running app. |
+| Installed Buddy on 3.29.2.1 | The 3.28 package refused this firmware before transfer. The signed [pre1 preview](https://github.com/s116821/ReMarkableBuddies/actions/runs/48610307073) started successfully. On [pre3](https://github.com/s116821/ReMarkableBuddies/actions/runs/48965885312), the service received the hold on page 1 and stopped at the unbound neighbor before navigation or a model call. The [updated Buddy logic](https://github.com/s116821/ReMarkableBuddies/pull/527) recognizes the new order when supplied. The [stock swipe](https://github.com/s116821/ReMarkableBuddies/blob/50e2e3c38081c23f87910f8ca412b0ce5a7038ff/src/device/stock_notebook.rs#L219-L231) can only append at the end. The running app still needs access to the editor’s [page creation method](#editor-compatibility). |
 
 The 3.29 port exposed two checks in Buddy’s own code.
 
@@ -94,6 +94,33 @@ The 3.29 port exposed two checks in Buddy’s own code.
   Verify the running adapter, the selected page and its current contents before
   appending a reply. [Conversation page requirements](https://github.com/s116821/ReMarkableBuddiesDocs/blob/main/openspec/specs/reader-answer-pages/spec.md#requirement-blank-and-existing-answer-page-classification)
 
+### Editor compatibility
+
+The December 17 comparison found a change in how the editor loads. The
+[3.28 adapter](../../native/rm2_3_28_0_172/reader_native_worker_bridge.h)
+requires an `ET_EXEC` executable and assumes fixed locations. The 3.29 editor
+is a position-independent executable. It fails that requirement even though
+the static check matched all 357 required strong imports to their providers.
+
+The page creation call itself still has the same declaration. Both editors'
+Qt metadata describe the following methods used by the
+[3.28 SDK](../../native/rm2_3_28_0_172/reader_joined_creation_witness.h).
+
+| Qt class | Matching declaration |
+| --- | --- |
+| `xofm::libs::library::DocumentController` | `bool addPageWithTemplateAndPageSize(entry::Id documentId, int insertIndex, QString templateName, QSizeF explicitPaperSize, QJSValue callback, QString pageUuid)` |
+| `QmlDocumentWrapper` | `QString templateForPage(int page)`, `QString idForPage(int page)`, `int pageForId(QString id)` |
+
+On the next update, match the editor hashes to the builds under comparison.
+Check the ELF type and PIE flag separately from the Qt method records.
+Compare the declaring class, return type and ordered parameter types and
+names. The last argument matters because the SDK supplies the new page UUID
+along with the insertion index immediately after the source.
+
+These declarations alone cannot show that Buddy can reach the live controller
+or that the editor accepts the UUID. Verify those behaviors in the
+[middle insertion test](#qualify-the-next-firmware-update).
+
 ### Firmware and library measurements
 
 The November 25, 2026 readback compared the running stock UI on an RM2 with the
@@ -106,6 +133,7 @@ process.
 | --- | --- | --- |
 | Kernel release | `5.4.70-v1.6.3-rm11x` | `5.4.70-v1.6.4-rm11x` |
 | Stock UI executable (`xochitl`) | 22,046,100 bytes | 23,551,528 bytes |
+| Stock UI ELF type and flags | ARM32 `ET_EXEC`, no PIE flag | ARM32 `ET_DYN`, `DF_1_PIE` |
 | Stock UI SHA-256 | `071d85beef3ef2d4cc0e11002140b27b82a2cc04a2ed740a5669f591069b77df` | `dec257e07b443685a612a058119a88ede6dcba5365b81e265180785851ada6cc` |
 | Qt Core version | `6.10.3` | `6.10.3` (loaded filename) |
 | Qt Core SHA-256 | `43b0e210d64e59b534490d78c4c82cc1d2958999b0969aa0f77e11a082704e5d` | `8ccfa91dce01fc1e215cde624fca22afb3c6903f673676e17d73af27b5869181` |

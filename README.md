@@ -30,8 +30,8 @@ Consumer/server integration must enforce durable deduplication across connection
 client sequence correlation alone does not implement that pending obligation.
 
 Run `cargo test --locked --features native-adapter --test resident_protocol`.
-The [active integration design](openspec/changes/integrate-resident-native-adapter/design.md)
-tracks the endpoint, native lifetime, consumer and device acceptance still needed.
+The [original integration design](openspec/changes/archive/2026-11-05-integrate-resident-native-adapter/design.md)
+describes the endpoint, native lifetime, consumer and device acceptance criteria.
 
 Run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. Existing RM1 baseline/input tools retain their separate qualifications.
 
