@@ -21,6 +21,7 @@
 #include <cstdio>
 #endif
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -341,7 +342,11 @@ private:
 public:
     // Check the origin of an incoming lease before an editor acts on it.
     bool admits(const Lease &lease) const {
-        return gui() && pending_ && lease.get()==pending_.get() && lease->active() && peerCurrent();
+        if (!gui() || !pending_ || lease.get()!=pending_.get() || !lease->active() || !peerCurrent()) return false;
+        // A synchronous editor callback can outlast the client before Qt gets
+        // a chance to deliver disconnected(). Never consume another frame.
+        pollfd peer{int(peer_->socketDescriptor()), POLLRDHUP, 0};
+        return ::poll(&peer, 1, 0) == 0 && lease->active();
     }
 };
 }

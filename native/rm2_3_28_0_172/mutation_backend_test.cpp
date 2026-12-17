@@ -3,6 +3,8 @@
 #include "../resident/editor_insertion.h"
 #define READER_JOINED_CREATION_OWNED_CLASSES_ONLY
 #include "reader_joined_creation_witness_fixture.cpp"
+#define READER_SELECTED_VIEW_WITH_CREATION_WITNESS
+#include "reader_selected_view_fixture.cpp"
 #include <QTemporaryDir>
 #include <QElapsedTimer>
 #include <cstdio>
@@ -31,9 +33,11 @@ reader_insertion_entry::Result good(const reader_insertion_entry::Config &config
 }
 }
 int main(int argc,char **argv){
-    QGuiApplication app(argc,argv);QQmlEngine engine;QQuickWindow window;
+    QGuiApplication app(argc,argv);
+    registerSelectedViewFixture();
     qRegisterMetaType<entry::Id>("entry::Id");
     QMetaType::registerConverter<entry::Id, QString>([](const entry::Id &id) { return id.text; });
+    QQmlEngine engine; QQuickWindow window;
     QQmlEngine::setContextForObject(&window,engine.rootContext());window.show();window.requestActivate();pump();
     const auto original=request();const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(1);
     const auto config=mutationConfig(original,deadline);check(bool(config),"valid historical config");
@@ -63,7 +67,7 @@ int main(int argc,char **argv){
         if(mode==4){r.facts.order.clear();for(int i=1;i<=17;++i)r.facts.order.push_back(QByteArray(16,char(i)));r.facts.page=r.facts.order[0];r.target=QByteArray(16,80);}
         check(!mutationConfig(r,deadline),"invalid or unsupported request refuses conversion");
     }
-    for(const QByteArray mode:{"normal","unknown","before-dispatch","executor-refusal","capacity","deadline","disconnect","destroy","selection-disabled","editor","editor-other-id"}){
+    for(const QByteArray mode:{"normal","unknown","before-dispatch","executor-refusal","capacity","deadline","disconnect","destroy","selection-disabled","editor","editor-other-id","editor-no-permission"}){
         QTemporaryDir directory;check(directory.isValid(),"owned directory");auto c=endpointConfig(directory.path());
         unsigned starts=0;reader_insertion_entry::Config frozen;QByteArray nonce;reader_insertion_entry::Permit permit;
         reader_worker_native::ResidentMutation::Completion complete;
@@ -71,36 +75,39 @@ int main(int argc,char **argv){
             ++starts;check(w==&window&&p(),"fresh window and live lease");frozen=std::move(cfg);nonce=std::move(n);permit=std::move(p);complete=std::move(done);return mode!="before-dispatch";
         },[&]{return mode=="capacity";});
         QPointer<MutationBackend> guarded(backend);std::chrono::steady_clock::time_point leaseDeadline;
-        QmlDocumentWrapper doc;
+        std::unique_ptr<SelectedViewFixture<QmlDocumentWrapper>> view;
+        Library library;
         xofm::libs::library::DocumentController controller;
-        resident::EditorInsertion insertion;
+        std::unique_ptr<resident::EditorInsertion> job;
         const bool editor = mode.startsWith("editor");
         if (editor) {
+            view = std::make_unique<SelectedViewFixture<QmlDocumentWrapper>>();
+            auto &doc = view->document;
             doc.key.text = config->request.documentId;
             doc.pages = config->request.expectedPages;
+            view->controller.setPageId(config->request.sourcePageId);
+            check(view->reader->setProperty("currentPage", config->request.sourceIndex), "select source in QML");
+            controller.setLibrary(&library);
+            library.result = &doc;
+            view->engine.rootContext()->setContextProperty("externalCreation", &controller);
+            until([&] { return QGuiApplication::focusWindow() == &view->window && view->window.isActive(); });
             controller.onCall = [&] {
-                check(controller.index == config->request.sourceIndex + 1 &&
+                check(controller.lastId == view->document.key &&
+                      controller.index == config->request.sourceIndex + 1 &&
                       controller.target == config->request.targetPageId, "requested middle position and ID");
-                doc.pages.insert(controller.index, mode == "editor" ? controller.target :
-                                 QUuid::createUuid().toString(QUuid::WithoutBraces));
+                view->document.pages.insert(controller.index, mode == "editor" ? controller.target :
+                    QUuid::fromRfc4122(QByteArray(16, 13)).toString(QUuid::WithoutBraces));
+                emit view->document.pageCountChanged();
+                emit view->document.pageMapChanged();
             };
         }
         resident::Endpoint server(c,[&](auto lease){
             leaseDeadline=lease->deadline();
             if (!editor) { if(guarded)guarded->submit(std::move(lease)); return; }
-            resident::EditorInsertion::View view{&engine, [&](const auto &allowed, int, const auto &action) {
-                reader_selected::Observation source;
-                source.observed = source.creationJoinObserved = source.mapCoherent = source.ready = true;
-                source.loading = source.pageError = source.documentError = source.awaitingTiles = source.pendingTiles = source.working = false;
-                source.documentId = doc.key.text;
-                source.pageCount = doc.pages.size();
-                source.pageIndex = config->request.sourceIndex; // Selection remains on the original.
-                source.pageId = doc.pages[source.pageIndex];
-                action(nullptr, &doc, &controller, QVariant::fromValue(doc.key), source, allowed);
-                return source;
-            }};
-            check(insertion.submit(view, server, lease, [] { return true; }), "host accepted editor request");
-            check(!insertion.submit(view, server, lease, [] { return true; }), "no repeated dispatch");
+            job = std::make_unique<resident::EditorInsertion>();
+            const auto allowed = [&mode] { return mode != "editor-no-permission"; };
+            check(job->handleActive(server, lease, allowed), "active editor request handled");
+            check(!job->handleActive(server, lease, allowed), "no repeated dispatch");
         });
         check(backend->attach(&server)&&server.start(),"endpoint attached and admitted");QLocalSocket peer;
         peer.connectToServer(c.directory+"/sdk.sock");until([&]{return peer.state()==QLocalSocket::ConnectedState;});
@@ -111,7 +118,8 @@ int main(int argc,char **argv){
         check(peer.write(resident::encode(call))>0,"mutation sent");
         if (editor) {
             const auto reply = receive(peer);
-            check(controller.calls == 1 && !starts, "one controller call without the private worker");
+            const int expectedCalls = mode == "editor-no-permission" ? 0 : 1;
+            check(controller.calls == expectedCalls && !starts, "controller dispatch follows host permission");
             check(reply.requestDigest == resident::fingerprint(call) && reply.operation == call.operation &&
                   reply.sequence == call.sequence, "response on the same editor request");
             auto expected = call.facts.order;
@@ -119,8 +127,34 @@ int main(int argc,char **argv){
             if (mode == "editor") {
                 check(reply.kind == 1 && reply.target == call.target && reply.facts.document == call.facts.document &&
                       reply.facts.order == expected, "middle insertion preserves the original pages");
-            } else {
+                auto followup = [&](quint8 kind, quint64 sequence) {
+                    auto query = call;
+                    query.kind = kind;
+                    query.sequence = sequence;
+                    if (kind == 0) {
+                        query.operation = QByteArray(16, 14);
+                        query.target.clear();
+                        query.facts = {};
+                    }
+                    check(peer.write(resident::encode(query)) > 0, "follow-up sent");
+                    const auto sample = receive(peer);
+                    check(sample.requestDigest == resident::fingerprint(query) && sample.operation == query.operation &&
+                          sample.sequence == query.sequence, "follow-up matches its original request");
+                    return sample;
+                };
+                const auto observed = followup(0, 2);
+                check(observed.kind == 0 && observed.facts.document == call.facts.document &&
+                      observed.facts.page == call.facts.page && observed.facts.order == expected,
+                      "fresh Observe identifies the original selection in the updated order");
+                const auto reconciled = followup(2, 3);
+                check(reconciled.kind == 2 && reconciled.targetPresent && reconciled.facts.document == call.facts.document &&
+                      reconciled.facts.order == expected && controller.calls == 1,
+                      "Reconcile finds the target without submitting again");
+            } else if (mode == "editor-other-id") {
                 check(reply.kind == 4, "other inserted ID stays indeterminate");
+            } else {
+                check(reply.kind == 3 && view->document.pages == config->request.expectedPages,
+                      "missing host permission refuses without changing the document");
             }
         } else if(mode=="selection-disabled"){
             const auto reply=receive(peer);check(reply.kind==3&&reply.rejection==0&&!starts,"unqualified selection is unsupported without insertion dispatch");

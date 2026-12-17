@@ -15,6 +15,7 @@ for header in reader_request_retirement reader_insertion_guard_entry reader_sele
 done
 "$moc" "$root/qt_qml_creation_bridge.h" -o "$out/qt_qml_creation_bridge.moc"
 "$moc" "$root/reader_joined_creation_witness_fixture.cpp" -o "$out/reader_joined_creation_witness_fixture.moc"
+"$moc" -DREADER_SELECTED_VIEW_WITH_CREATION_WITNESS "$root/reader_selected_view_fixture.cpp" -o "$out/reader_selected_view_fixture.moc"
 sanitize=
 if [ "${MUTATION_BACKEND_SANITIZERS:-0}" = 1 ]; then sanitize='-fsanitize=address,undefined -fno-omit-frame-pointer -no-pie'; fi
 ${CXX:-c++} --version > "$out/compiler.txt"
@@ -24,7 +25,9 @@ ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -O1 -g -fPIC -pthread $sanitize \
     -I"$out" -I"$root" "$root/mutation_backend_test.cpp" "$root/resident_mutation.cpp" \
     "$out"/moc_*.cpp "$root/qt_qml_creation_bridge.cpp" \
     $(pkg-config --cflags --libs Qt6Network Qt6Qml Qt6Gui Qt6Quick) -ldl -o "$out/fixture"
-sha256sum "$root/mutation_backend"* "$root/resident_mutation.cpp" "$root"/*.h "$root/../resident"/*.h "$out"/moc_*.cpp > "$out/inputs.sha256"
+sha256sum "$root/mutation_backend"* "$root/resident_mutation.cpp" "$root/reader_selected_view_fixture.cpp" \
+    "$root/reader_joined_creation_witness_fixture.cpp" "$root"/*.h "$root/../resident"/*.h \
+    "$out"/moc_*.cpp "$out"/*.moc > "$out/inputs.sha256"
 sha256sum "$out/fixture" > "$out/artifacts.sha256"
 if [ -n "${QT_PROBE_SDK_ENV:-}" ]; then
     timeout --kill-after=1s 60s "$OECORE_NATIVE_SYSROOT/usr/bin/qemu-arm" -L "$SDKTARGETSYSROOT" \
