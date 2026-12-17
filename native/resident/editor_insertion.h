@@ -68,7 +68,8 @@ public:
             return true;
         }
 
-        const Permit live = [self = QPointer<EditorInsertion>(this), peer, lease, permit = std::move(permit)] {
+        const QPointer<EditorInsertion> self(this);
+        const Permit live = [self, peer, lease, permit = std::move(permit)] {
             return self && peer && lease->active() && permit() && self && peer && lease->active();
         };
         rm2_3_28_0_172::OrderObservation order;
@@ -77,7 +78,10 @@ public:
                 const reader_selected::Observation &selected, const Permit &guard) {
                 order = rm2_3_28_0_172::observeOrder(engine, document, id, selected, guard);
             });
-        if (!sample.observed || !sample.creationJoinObserved || !order.observed || !live()) return reject(3);
+        // observeOrder checks permission under the selection guard. Calling
+        // host code after that guard expires could change the selected page.
+        if (!sample.observed || !sample.creationJoinObserved || !order.observed ||
+            !self || !peer || !peer->admits(lease)) return reject(3);
         peer->finish(lease, rm2_3_28_0_172::observationReply(frame, std::move(order.facts)));
         return true;
     }
