@@ -143,6 +143,151 @@ fn text_edits_require_v4_and_correlate_mutation_replies() {
 }
 
 #[test]
+fn previous_ink_correlates_whole_crossing_bounds_without_mutation() {
+    let selected = facts().page();
+    let previous = id(1);
+    let region = InkRect {
+        x: 400,
+        y: 500,
+        width: 24,
+        height: 30,
+    };
+    let command = Command::InspectPreviousInk {
+        selected,
+        previous,
+        region,
+    };
+    assert!(!command.is_effectful());
+    assert!(!format!("{command:?}").contains("400"));
+    let mut client = session();
+    let request = client.begin(OperationId(id(95)), command.clone()).unwrap();
+    let bytes = request.encode().unwrap();
+    assert_eq!(Frame::decode(&bytes[4..]).unwrap(), request);
+    let mut expected_request = vec![15];
+    expected_request.extend(selected.document.as_bytes());
+    expected_request.extend(selected.page.as_bytes());
+    expected_request.extend(previous.as_bytes());
+    expected_request.extend([1, 144, 1, 244, 0, 24, 0, 30]);
+    assert!(bytes.ends_with(&expected_request));
+
+    let crossing = InkRect { x: 390, ..region };
+    let whole = Reply::PreviousInk(vec![crossing]);
+    assert!(!format!("{whole:?}").contains("390"));
+    let reply = response(&request, whole.clone());
+    let encoded_reply = reply.encode().unwrap();
+    assert!(encoded_reply.ends_with(&[18, 0, 1, 1, 134, 1, 244, 0, 24, 0, 30]));
+    assert_eq!(Frame::decode(&encoded_reply[4..]).unwrap(), reply);
+    for mut frame in [bytes, encoded_reply] {
+        for revision in [1u16, 2, 3] {
+            frame[8..10].copy_from_slice(&revision.to_be_bytes());
+            assert!(HistoricalFrame::decode(&frame).is_err());
+        }
+    }
+    let outside = InkRect { x: 424, ..region };
+    for wrong in [Reply::Observed(facts()), Reply::PreviousInk(vec![outside])] {
+        assert_eq!(
+            client.complete(&response(&request, wrong)),
+            Err(ProtocolError::WrongResponse)
+        );
+    }
+    assert_eq!(client.complete(&reply), Ok(whole));
+    let empty = client.begin(OperationId(id(96)), command).unwrap();
+    assert_eq!(
+        client.complete(&response(&empty, Reply::PreviousInk(vec![]))),
+        Ok(Reply::PreviousInk(vec![]))
+    );
+    let observation = client.begin(OperationId(id(97)), Command::Observe).unwrap();
+    assert_eq!(
+        client.complete(&response(&observation, Reply::PreviousInk(vec![crossing]))),
+        Err(ProtocolError::WrongResponse)
+    );
+}
+
+#[test]
+fn previous_ink_refuses_invalid_rectangles_pages_and_counts() {
+    let selected = facts().page();
+    let region = InkRect {
+        x: 1403,
+        y: 1871,
+        width: 1,
+        height: 1,
+    };
+    let mut client = session();
+    let request = client
+        .begin(
+            OperationId(id(95)),
+            Command::InspectPreviousInk {
+                selected,
+                previous: id(1),
+                region,
+            },
+        )
+        .unwrap();
+    let bytes = request.encode().unwrap();
+    let rect_offset = bytes.len() - 8;
+    let previous_offset = rect_offset - 16;
+    let mut missing = bytes.clone();
+    missing[previous_offset..rect_offset].fill(0);
+    assert_eq!(
+        Frame::decode(&missing[4..]),
+        Err(ProtocolError::InvalidIdentity)
+    );
+    let mut identical = bytes.clone();
+    identical[previous_offset..rect_offset].copy_from_slice(selected.page.as_bytes());
+    assert_eq!(
+        Frame::decode(&identical[4..]),
+        Err(ProtocolError::InvalidIdentity)
+    );
+    let invalid_request = Frame {
+        message: Message::Request(Command::InspectPreviousInk {
+            selected,
+            previous: selected.page,
+            region,
+        }),
+        ..request.clone()
+    };
+    assert_eq!(
+        invalid_request.encode(),
+        Err(ProtocolError::InvalidIdentity)
+    );
+
+    let valid_reply = response(&request, Reply::PreviousInk(vec![region]));
+    let reply_bytes = valid_reply.encode().unwrap();
+    for width in [0u16, 2, u16::MAX] {
+        let invalid_rect = InkRect { width, ..region };
+        let invalid_request = Frame {
+            message: Message::Request(Command::InspectPreviousInk {
+                selected,
+                previous: id(1),
+                region: invalid_rect,
+            }),
+            ..request.clone()
+        };
+        let invalid_reply = response(&request, Reply::PreviousInk(vec![invalid_rect]));
+        for frame in [invalid_request, invalid_reply] {
+            assert_eq!(frame.encode(), Err(ProtocolError::Malformed));
+        }
+        for mut frame in [bytes.clone(), reply_bytes.clone()] {
+            let width_offset = frame.len() - 4;
+            frame[width_offset..width_offset + 2].copy_from_slice(&width.to_be_bytes());
+            assert_eq!(Frame::decode(&frame[4..]), Err(ProtocolError::Malformed));
+        }
+    }
+
+    let max_reply = response(&request, Reply::PreviousInk(vec![region; 512]));
+    let max_bytes = max_reply.encode().unwrap();
+    assert_eq!(Frame::decode(&max_bytes[4..]).unwrap(), max_reply);
+    assert_eq!(
+        response(&request, Reply::PreviousInk(vec![region; 513])).encode(),
+        Err(ProtocolError::TooLarge)
+    );
+    let mut too_many = reply_bytes;
+    let count_offset = too_many.len() - 10;
+    too_many[count_offset..count_offset + 2].copy_from_slice(&513u16.to_be_bytes());
+    assert_eq!(Frame::decode(&too_many[4..]), Err(ProtocolError::TooLarge));
+}
+
+#[test]
 fn only_the_issuing_session_can_acknowledge_its_pending_draft_once() {
     let mut client = session();
     let wait = Command::WaitForDraft(DraftBinding {

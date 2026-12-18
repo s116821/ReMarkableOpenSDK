@@ -59,6 +59,30 @@ signals:
     void pageIdChanged();
     void workingChanged();
 };
+#ifdef READER_SELECTED_VIEW_WITH_CREATION_WITNESS
+class HostedInkControllerFixture final : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString pageId READ pageId NOTIFY pageIdChanged)
+    Q_PROPERTY(QRectF defaultPortraitBounds READ defaultPortraitBounds CONSTANT)
+public:
+    std::function<QList<QRect>(QRect)> query;
+
+    QString pageId() const { return page; }
+    QRectF defaultPortraitBounds() const { return {-702, 0, 1404, 1872}; }
+    void setPageId(const QString &id) {
+        if (page == id) return;
+        page = id;
+        emit pageIdChanged();
+    }
+    Q_INVOKABLE QList<QRect> getLineBoundingRectsToBeSelected(QRect region) const {
+        return query(region);
+    }
+signals:
+    void pageIdChanged();
+private:
+    QString page;
+};
+#endif
 namespace xofm { namespace libs { namespace library {
 #ifdef READER_SELECTED_VIEW_WITH_CREATION_WITNESS
 // The installed editor keeps its store and its entry-wrapper API separate.

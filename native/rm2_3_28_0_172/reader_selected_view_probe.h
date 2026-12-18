@@ -50,6 +50,10 @@ using ValidatedSourceAction = std::function<void(QObject *, QObject *, QObject *
 // only inside the guarded sample of the selected page.
 using ValidatedEditorAction = std::function<void(QQuickItem *, const Observation &,
     const std::function<bool()> &)>;
+// A prefetched previous scene may be hidden. Its controller is borrowed
+// for a synchronous query only. Discard the result if the sample fails.
+using ValidatedPreviousAction = std::function<void(QObject *, const QString &,
+    const Observation &, const std::function<bool()> &)>;
 
 namespace detail {
 inline constexpr char CreationControllerClass[] = "xofm::libs::library::DocumentController";
@@ -331,7 +335,8 @@ public:
         app->installEventFilter(&epoch);
     }
     Observation run(QQuickItem *editor = nullptr, QObject *facade = nullptr,
-                    const ValidatedEditorAction &editorAction = {}) {
+                    const ValidatedEditorAction &editorAction = {},
+                    const ValidatedPreviousAction &previousAction = {}) {
         const QPointer<QObject> libraryFacade(facade);
         QPointer<QQuickItem> field(editor);
         Observation r;
@@ -522,6 +527,39 @@ public:
         r.ready = !r.loading && !r.pageError && !r.documentError && r.status == active && r.pageStatus == pageReady &&
             !r.awaitingTiles && !r.pendingTiles && !r.working;
         stage = "ready";
+        if (previousAction) {
+            stage = "previous-scene";
+            if (workerAction || sourceAction || editorAction || editor || !r.creationJoinObserved ||
+                !r.ready || r.pageIndex < 1 || !live()) return refuse();
+            QPointer<QQuickItem> previous = qobject_cast<QQuickItem *>(object(device, "previousSceneView"));
+            if (!previous || previous == current || !nativeClass(previous, "SceneView") ||
+                !watchMany(previous, {"parent", "document", "controller", "pageId", "pageStatus"})) return refuse();
+            QPointer<QObject> neighbor = object(previous, "controller");
+            if (!neighbor || neighbor == controller ||
+                !watchMany(neighbor, {"pageId", "defaultPortraitBounds"})) return refuse();
+            const int index = r.pageIndex - 1;
+            QString previousId;
+            if (!string(previous, "pageId", previousId) || previousId.isEmpty() || previousId == r.pageId)
+                return refuse();
+            const auto sameNeighbor = [&] {
+                QString viewId, controllerPage, mappedPage;
+                int status = -1, ready = -1, inverse = -1;
+                return relationship() && previous && neighbor && previous->parentItem() == container &&
+                    object(device, "previousSceneView") == previous && object(previous, "document") == document &&
+                    object(previous, "controller") == neighbor && string(previous, "pageId", viewId) &&
+                    viewId == previousId && string(neighbor, "pageId", controllerPage) &&
+                    viewId == controllerPage && enumeration(previous, "pageStatus", "Ready", status, ready) &&
+                    status == ready && live() && QMetaObject::invokeMethod(document, "idForPage", Qt::DirectConnection,
+                        Q_RETURN_ARG(QString, mappedPage), Q_ARG(int, index)) && live() && mappedPage == viewId &&
+                    QMetaObject::invokeMethod(document, "pageForId", Qt::DirectConnection,
+                        Q_RETURN_ARG(int, inverse), Q_ARG(QString, viewId)) && live() && inverse == index;
+            };
+            if (!sameNeighbor()) return refuse();
+            try {
+                previousAction(neighbor, previousId, r, [&] { return live(); });
+            } catch (...) { no("previous-query-exception"); return refuse(); }
+            if (!sameNeighbor()) return refuse();
+        }
         if (workerAction || sourceAction || editorAction) {
             if ((workerAction && sourceAction) || (editorAction && (workerAction || sourceAction || editor))) {
                 no("source-action-ambiguity"); return refuse();
@@ -595,7 +633,8 @@ inline Observation observeWithCreationController(QQuickWindow *window, QObject *
 inline Observation observeCreationJoin(QQuickWindow *window,
         const std::function<bool()> &permit = [] { return true; }, int budgetMs = 1000,
         ValidatedWorkerAction action = {}, ValidatedSourceAction source = {}, QQuickItem *editor = nullptr,
-        const ValidatedEditorAction &editorAction = {}) {
+        const ValidatedEditorAction &editorAction = {},
+        const ValidatedPreviousAction &previousAction = {}) {
     const QPointer<QQuickItem> field(editor);
     const auto refuse = [](const char *reason) { Observation r; r.refusal = QString::fromLatin1(reason); return r; };
     if (detail::entry.busy) { detail::entry.reentered = true; return refuse("sample-reentered"); }
@@ -641,7 +680,7 @@ inline Observation observeCreationJoin(QQuickWindow *window,
         if (remaining <= 0) return refuse("deadline");
         if (editor && !field) return refuse("editor-destroyed");
         return detail::Sample(w, permit, remaining, controller, true, std::move(action), std::move(source))
-            .run(field, facade, editorAction);
+            .run(field, facade, editorAction, previousAction);
     }();
     // Include component/helper unwind in this mode's original cooperative cap.
     if (elapsed.elapsed() >= budgetMs) {

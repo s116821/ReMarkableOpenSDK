@@ -174,9 +174,16 @@ void focusedEditor() {
 int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config &config) {
     Library library;
     xofm::libs::library::DocumentController controller;
+    HostedInkControllerFixture previousController;
     EditorView view;
     view.window.resize(100, 100);
     prepareEditor(view, library, controller, config);
+    auto *previous = qobject_cast<SceneView *>(view.device->property("previousSceneView").value<QObject *>());
+    check(previous && config.request.sourceIndex > 0, "hosted editor has a preceding scene");
+    const auto previousPage = config.request.expectedPages[config.request.sourceIndex - 1];
+    previous->setPageId(previousPage);
+    previousController.setPageId(previousPage);
+    previous->setController(&previousController);
     QQmlComponent fieldComponent(&view.engine);
     fieldComponent.setData("import QtQuick\nTextEdit { width: 100; height: 100; textFormat: TextEdit.PlainText }", QUrl());
     if (fieldComponent.isError()) qFatal("%s", qPrintable(fieldComponent.errorString()));
@@ -189,6 +196,22 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
     field->setProperty("cursorPosition", 7);
     field->forceActiveFocus();
     until([&] { return QGuiApplication::focusObject() == field; }, "hosted field focus");
+
+    int inkQueries = 0;
+    previousController.query = [&](QRect region) -> QList<QRect> {
+        check(region == QRect(-602, 200, 30, 40), "query uses preceding controller portrait coordinates");
+        check(QGuiApplication::focusObject() == field, "ink query preserves editor focus");
+        switch (++inkQueries) {
+        case 1: return {{-607, 210, 20, 12}};
+        case 2: return {{-550, 210, 20, 12}};
+        case 3: return {{-703, 210, 120, 12}};
+        case 4:
+            previousController.setPageId(config.request.targetPageId);
+            return {{-607, 210, 20, 12}};
+        default:
+            qFatal("unexpected previous page ink query");
+        }
+    };
 
     QSocketNotifier input(STDIN_FILENO, QSocketNotifier::Read);
     QObject::connect(&input, &QSocketNotifier::activated, &app, [&] {
@@ -237,6 +260,8 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
     auto order = config.request.expectedPages;
     order.insert(config.request.sourceIndex + 1, config.request.targetPageId);
     check(controller.calls == 1 && view.document.pages == order, "exactly one editor insertion");
+    check(inkQueries == 4 && view.current->pageId() == config.request.sourcePageId &&
+          previous->pageId() == previousPage, "ink requests leave both scenes on their original pages");
     return status;
 }
 
@@ -467,6 +492,34 @@ void hostedEditor(const QString &root, const resident::Frame &original, int sour
     ack.draft.id = replacement.draft.id;
     check(peer.write(resident::encode(ack)) > 0 && receive(peer).kind == 3,
           "the replacement cannot be acknowledged for removal");
+
+    auto ink = hello;
+    ink.message = 2;
+    ink.kind = 15;
+    ink.server = ready.server;
+    ink.facts.document = original.facts.document;
+    ink.facts.page = original.facts.page;
+    ink.inkRegion = {100, 200, 30, 40};
+    ink.sequence = 22;
+    const auto inspectInk = [&](const QByteArray &page) {
+        ink.target = page;
+        ++ink.sequence;
+        ink.operation = QByteArray(16, char(50 + ink.sequence));
+        check(peer.write(resident::encode(ink)) > 0, "send preceding page ink query");
+        const auto reply = receive(peer);
+        check(reply.requestDigest == resident::fingerprint(ink) && reply.sequence == ink.sequence &&
+              reply.operation == ink.operation, "ink reply matches its request");
+        return reply;
+    };
+    check(inspectInk(original.target).kind == 3, "deny a page other than the immediate predecessor");
+    const auto precedingPage = original.facts.order[sourceIndex - 1];
+    const auto crossing = inspectInk(precedingPage);
+    check(crossing.kind == 18 && crossing.inkLines.size() == 1 && crossing.inkLines[0].x == 95 &&
+          crossing.inkLines[0].y == 210 && crossing.inkLines[0].width == 20 &&
+          crossing.inkLines[0].height == 12, "return the whole crossing rectangle in portrait coordinates");
+    check(inspectInk(precedingPage).kind == 3, "deny a line outside the queried region");
+    check(inspectInk(precedingPage).kind == 3, "deny an intersecting line outside the portrait page");
+    check(inspectInk(precedingPage).kind == 3, "deny when the preceding controller changes page during the query");
 
     peer.disconnectFromServer();
     editor.closeWriteChannel();
