@@ -15,6 +15,12 @@ The supervised Qt editor SHALL accept a pending label only for a matching active
 - **WHEN** the field changes, the selected view is lost, another request starts or the connection closes
 - **THEN** the label disappears without modifying the page or returning on a later visit
 
+#### Scenario: The editor is slow to respond
+
+- **WHEN** a client offers the label through the nonblocking operation
+- **THEN** it attempts one write without waiting for a reply, reports only submission and retires the connection on a partial or failed send
+- **AND** closing the display connection adds no document mutation to reconcile
+
 #### Scenario: No safe heading is visible
 
 - **WHEN** the selected page differs, the editor is ambiguous or the header cannot fit the label

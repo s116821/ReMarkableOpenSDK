@@ -602,6 +602,10 @@ void hostedEditor(const QString &root, const resident::Frame &original, int sour
               reply.sequence == sequence && reply.operation == call.operation &&
               reply.runtime == call.runtime && reply.client == call.client && reply.server == call.server,
               "pending reply matches the document and page request");
+        if (page == original.facts.page && reply.kind != 19) {
+            editor.waitForReadyRead(100);
+            qWarning("hosted editor: %s", editor.readAllStandardOutput().constData());
+        }
         return reply.kind;
     };
     check(showPending(original.target, 28) == 3, "refuse pending feedback for a different page");

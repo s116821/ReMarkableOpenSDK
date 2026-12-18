@@ -263,13 +263,17 @@ the same span at the unchanged boundary.
 
 #### Showing progress beside a heading
 
-After presenting a question, send `Command::ShowPending(page)` on the
-existing editor connection. Use only a page already identified by the
+After presenting a question, call `Client::try_show_pending` on the
+existing editor connection. This makes one nonblocking write and leaves
+the response unread. Success means the request was queued. Reserve the
+connection for this label until it closes. Use only a page already identified by the
 application as its conversation destination. The request carries the
 document and page IDs. The supervised editor verifies the selected field
 and checks for room beside its first line before showing **Working…**.
 
-`Reply::PendingShown` acknowledges attachment of the label. It does not
+Clients that need a receipt can instead submit `Command::ShowPending(page)`
+through the ordinary request API. `Reply::PendingShown` acknowledges
+attachment of the label. It does not
 confirm a physical screen refresh. No text, cursor movement, undo step or
 ink is added. A change to the page, field text or connection removes the
 label. The next request on the same connection also removes it. Release

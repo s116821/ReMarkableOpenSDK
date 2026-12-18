@@ -265,8 +265,9 @@ public:
     }
 
     bool prepare(const reader_selected::SelectedEditor &selected, QQuickWindow *window,
-                 QObject *peer, const std::function<bool()> &guard) {
+                 QObject *peer, const std::function<bool()> &guard, const char *&stage) {
         auto *field = selected.field;
+        stage = "pending-heading";
         bool valid = false;
         if (field->property("textFormat").toInt(&valid) != Qt::PlainText || !valid || !guard()) return false;
         const auto text = field->property("text").toString();
@@ -276,6 +277,7 @@ public:
             return QMetaObject::invokeMethod(field, "positionToRectangle", Qt::DirectConnection,
                 Q_RETURN_ARG(QRectF, rect), Q_ARG(int, offset)) && guard();
         };
+        stage = "pending-line";
         QRectF first, last;
         if (!position(0, first) || !position(int(end), last) || first.y() != last.y() ||
             !(last.x() > first.x()) || !(last.height() >= 8 && last.height() <= 256)) return false;
@@ -285,12 +287,17 @@ public:
         const QFontMetricsF metrics(font_);
         const QRectF slot(last.right() + last.height(), last.y(),
                           std::ceil(metrics.horizontalAdvance(label_)) + 4, last.height());
+        stage = "pending-space";
         const QRectF viewport(QPointF{}, window->size());
-        if (!field->boundingRect().contains(slot) || !viewport.contains(field->mapRectToScene(slot)) ||
+        // TextEdit's boundingRect ends at the painted text. The free space
+        // beside the heading is inside its layout, outside that ink bound.
+        const QRectF layout(0, 0, field->width(), field->height());
+        if (!layout.contains(slot) || !viewport.contains(field->mapRectToScene(slot)) ||
             !guard()) return false;
         for (auto *ancestor = field->parentItem(); ancestor; ancestor = ancestor->parentItem())
             if (ancestor->clip() && !ancestor->boundingRect().contains(field->mapRectToItem(ancestor, slot)))
                 return false;
+        stage = "pending-lifetime";
         for (auto *item : {selected.reader, selected.device, selected.scene, field}) {
             connect(item, &QObject::destroyed, this, &PendingLabel::retire);
             connect(item, &QQuickItem::visibleChanged, this, &PendingLabel::retire);
@@ -327,7 +334,7 @@ class EditorSession final : public QObject {
     std::shared_ptr<SelectedDraft> draft_;
     QPointer<PendingLabel> pendingLabel_;
 
-    bool showPending(const Endpoint::Lease &lease) {
+    bool showPending(const Endpoint::Lease &lease, const char *&stage) {
         const QPointer<EditorSession> self(this);
         const QPointer<QQuickWindow> window = qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow());
         const QPointer<QObject> peer = endpoint_.connectionOwner(lease);
@@ -341,7 +348,8 @@ class EditorSession final : public QObject {
                 if (QUuid(page.documentId).toRfc4122() != target.document ||
                     QUuid(page.pageId).toRfc4122() != target.page || !guard()) return;
                 auto label = std::make_unique<PendingLabel>();
-                if (!label->prepare(selected, window, peer, guard)) return;
+                if (!label->prepare(selected, window, peer, guard, stage)) return;
+                stage = "pending-attach";
                 // Parenting changes the observed scene. Do it only after the final guard.
                 QPointer<QQuickItem> field(selected.field);
                 pendingLabel_ = label.release();
@@ -434,8 +442,10 @@ class EditorSession final : public QObject {
         };
         if (lease->request().kind == 16) {
             QPointer<EditorSession> self(this);
-            const bool shown = showPending(lease);
+            const char *stage = "pending-selection";
+            const bool shown = showPending(lease, stage);
             if (!self) return;
+            if (!shown) reportEditorRefusal(stage);
             Frame reply;
             reply.kind = shown ? 19 : 3;
             if (!shown) reply.rejection = 3;
