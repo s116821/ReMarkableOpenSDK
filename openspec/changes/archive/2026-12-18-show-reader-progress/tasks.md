@@ -5,5 +5,5 @@
 
 ## 2. Verify the operation
 
-- [ ] Exercise request correspondence and the hosted editor lifecycle in the existing pipeline.
+- [x] Exercise request correspondence and the hosted editor lifecycle in the existing pipeline.
 - [x] Document client ownership, supported profiles and physical verification limits.
