@@ -457,11 +457,20 @@ pub struct Frame {
 /// permission to replay a request. In particular, re-encoding `frame()` uses the
 /// current protocol and must never replace `encoded()` or `fingerprint()` when
 /// validating an original journal entry or its response correlation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct HistoricalFrame {
     frame: Frame,
     revision: u16,
     bytes: Vec<u8>,
+}
+impl std::fmt::Debug for HistoricalFrame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The original bytes bypass the command's text redaction.
+        f.debug_struct("HistoricalFrame")
+            .field("revision", &self.revision)
+            .field("frame", &self.frame)
+            .finish_non_exhaustive()
+    }
 }
 impl HistoricalFrame {
     /// Decode a complete length-prefixed frame, retaining its original bytes.

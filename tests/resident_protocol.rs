@@ -87,6 +87,8 @@ fn text_insertion_requires_v4_and_correlates_mutation_replies() {
     let request = client.begin(operation, command.clone()).unwrap();
     let bytes = request.encode().unwrap();
     assert_eq!(Frame::decode(&bytes[4..]).unwrap(), request);
+    let history = HistoricalFrame::decode(&bytes).unwrap();
+    assert!(!format!("{history:?}").contains("bytes:"));
 
     let reply = response(&request, Reply::TextInserted);
     let encoded_reply = reply.encode().unwrap();
