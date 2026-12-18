@@ -111,7 +111,9 @@ private slots:
         if (expired_) return;
         expired_ = true;
         if (endpoint_ && endpoint_->waitingFor(wait_)) {
+            const auto keep = shared_from_this();
             emit endPresentation();
+            if (!endpoint_ || !endpoint_->waitingFor(wait_)) return;
             Frame refusal;
             refusal.kind = 3;
             refusal.rejection = 3;
@@ -259,10 +261,11 @@ public slots:
     void retire() {
         if (retired_) return;
         retired_ = true;
+        const QPointer<PendingLabel> label(this);
         setVisible(false);
         // The next request may inspect the same scene before deferred deletion.
-        setParentItem(nullptr);
-        deleteLater();
+        if (label) label->setParentItem(nullptr);
+        if (label) label->deleteLater();
     }
 
 public:
