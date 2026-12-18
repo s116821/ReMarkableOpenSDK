@@ -41,10 +41,11 @@ class SelectedDraft final : public QObject, public std::enable_shared_from_this<
             (ack_ ? endpoint_->admits(ack_) && endpoint_->sameConnection(wait_)
                   : endpoint_->waitingFor(wait_));
     }
-    void onSelected(QQuickItem *item, const FocusedSubmission::Action &action) {
+    void onSelected(QPointer<QQuickItem> item, const FocusedSubmission::Action &action) {
         if (!item || item != field_ || !live()) return;
-        // A transient child must not count against the selected scene limits.
+        // Removing a visual child can itself change the selected scene.
         emit endPresentation();
+        if (!item || item != field_ || !live()) return;
         const auto sample = reader_selected::observeCreationJoin(window_, [this] { return live(); },
             reader_selected::MaxObservationMs, {},
             [&](QObject *, QObject *, QObject *, const QVariant &,
@@ -342,9 +343,8 @@ class EditorSession final : public QObject {
     QPointer<PendingLabel> pendingLabel_;
 
     void retirePending() {
-        if (!pendingLabel_) return;
-        pendingLabel_->retire();
-        pendingLabel_.clear();
+        auto label = std::exchange(pendingLabel_, nullptr);
+        if (label) label->retire();
     }
 
     bool showPending(const Endpoint::Lease &lease, const char *&stage) {
