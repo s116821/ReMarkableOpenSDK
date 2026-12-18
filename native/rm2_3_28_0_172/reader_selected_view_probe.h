@@ -49,6 +49,7 @@ using ValidatedSourceAction = std::function<void(QObject *, QObject *, QObject *
 namespace detail {
 inline constexpr char CreationControllerClass[] = "xofm::libs::library::DocumentController";
 inline constexpr char CreationLibraryClass[] = "xofm::libs::library::Library";
+inline constexpr char LibraryFacadeClass[] = "xofm::libs::library::qml::LibraryFacade";
 class Epoch final : public QObject {
     Q_OBJECT
 public:
@@ -268,9 +269,9 @@ class Sample {
             if (qstrcmp(m->className(), name) == 0) return live();
         return no("creation-type");
     }
-    QObject *lookup(QObject *library, QObject *document) {
+    QObject *lookup(QObject *library, const char *owner, QObject *document) {
         QPointer<QObject> lib = library, doc = document;
-        if (!nativeClass(lib, CreationLibraryClass) || !live() || !doc) return nullptr;
+        if (!nativeClass(lib, owner) || !live() || !doc) return nullptr;
         // Preserve the native metatype and its owned QVariant storage. Neither
         // a QString conversion nor a reconstructed entry::Id layout is needed.
         const QVariant nativeId = value(doc, "id");
@@ -287,7 +288,7 @@ class Sample {
         }
         if (matches != 1 || !method.isValid() || method.access() != QMetaMethod::Public ||
             (method.methodType() != QMetaMethod::Method && method.methodType() != QMetaMethod::Slot) ||
-            qstrcmp(method.enclosingMetaObject()->className(), CreationLibraryClass) != 0 ||
+            qstrcmp(method.enclosingMetaObject()->className(), owner) != 0 ||
             method.parameterCount() != 1 || method.parameterMetaType(0) != nativeId.metaType() ||
             !method.returnMetaType().flags().testFlag(QMetaType::PointerToQObject)) {
             no("creation-lookup-method"); return nullptr;
@@ -324,7 +325,8 @@ public:
         // suppress the event or pump an event loop to obtain a better result.
         app->installEventFilter(&epoch);
     }
-    Observation run(QQuickItem *editor = nullptr) {
+    Observation run(QQuickItem *editor = nullptr, QObject *facade = nullptr) {
+        const QPointer<QObject> libraryFacade(facade);
         const QPointer<QQuickItem> field(editor);
         Observation r;
         const char *stage = "window";
@@ -338,14 +340,27 @@ public:
         if (!signal(app, "focusWindowChanged(QWindow*)") || !signal(window, "activeChanged()") ||
             !signal(window, "visibleChanged(bool)")) return refuse();
         stage = "library";
-        QPointer<QObject> creationLibrary;
+        QPointer<QObject> creationLibrary, entries;
+        const char *entryOwner = CreationLibraryClass;
         if (joinRequested) {
             if (!nativeClass(creationController, CreationControllerClass) ||
                 !watchMany(creationController, {"library"})) return refuse();
             creationLibrary = object(creationController, "library");
+            if (!creationLibrary || !nativeClass(creationLibrary, CreationLibraryClass) || !creationLibrary)
+                return refuse();
+            // On 3.29 the controller exposes the backing store. Its QML
+            // facade owns readiness and resolves the selected entry wrapper.
+            entries = creationLibrary;
+            if (creationLibrary->metaObject()->indexOfProperty("isReady") < 0) {
+                stage = "library-facade";
+                if (!libraryFacade || !nativeClass(libraryFacade, LibraryFacadeClass)) {
+                    no("library-facade-missing"); return refuse();
+                }
+                entries = libraryFacade;
+                entryOwner = LibraryFacadeClass;
+            }
             bool ready = false;
-            if (!creationLibrary || !nativeClass(creationLibrary, CreationLibraryClass) ||
-                !watchMany(creationLibrary, {"isReady"}) || !boolean(creationLibrary, "isReady", ready) || !ready) {
+            if (!watchMany(entries, {"isReady"}) || !boolean(entries, "isReady", ready) || !ready) {
                 no("creation-library-unready"); return refuse();
             }
         }
@@ -476,13 +491,13 @@ public:
         if (joinRequested) {
             if (!relationship() || !creationController || !creationLibrary ||
                 object(creationController, "library") != creationLibrary || !live()) return refuse();
-            if (lookup(creationLibrary, document) != document) {
+            if (lookup(entries, entryOwner, document) != document) {
                 no("creation-wrapper-inconclusive"); return refuse();
             }
             bool ready = false;
             if (!creationController || !creationLibrary || !live() ||
                 object(creationController, "library") != creationLibrary ||
-                !boolean(creationLibrary, "isReady", ready) || !ready || !relationship()) return refuse();
+                !entries || !boolean(entries, "isReady", ready) || !ready || !relationship()) return refuse();
             mapped.clear(); roundtrip = -1;
             if (!live() || !QMetaObject::invokeMethod(document, "idForPage", Qt::DirectConnection,
                     Q_RETURN_ARG(QString, mapped), Q_ARG(int, r.pageIndex)) || !live() ||
@@ -579,11 +594,12 @@ inline Observation observeCreationJoin(QQuickWindow *window,
     };
     const auto allowed = [&] { return contextLive() && permit && permit() && contextLive(); };
     if (!allowed()) return refuse("creation-preparation-refused");
-    QPointer<QObject> controller;
+    QPointer<QObject> controller, facade;
     const Observation result = [&]() -> Observation {
         QQmlComponent component(engine);
         component.setData(QByteArrayLiteral("import QtQml\nimport xofm.libs.library\n"
-            "QtObject { readonly property QtObject observedController: DocumentController }"),
+            "QtObject { readonly property QtObject observedController: DocumentController\n"
+            "  readonly property QtObject observedFacade: typeof Library === 'undefined' ? null : Library }"),
             QUrl::fromLocalFile(QStringLiteral("/__reader_creation_join_fixed_helper__.qml")));
         if (!allowed()) return refuse("creation-preparation-refused");
         if (component.status() != QQmlComponent::Ready)
@@ -595,12 +611,14 @@ inline Observation observeCreationJoin(QQuickWindow *window,
         controller = value.metaType().flags().testFlag(QMetaType::PointerToQObject)
             ? value.value<QObject *>() : nullptr;
         if (!controller || !allowed()) return refuse("creation-preparation-refused");
+        if (!helper) return refuse("creation-preparation-refused");
+        facade = helper->property("observedFacade").value<QObject *>();
         delete helper.data(); // Remove the owned binding before notification guards.
         if (!controller || !allowed()) return refuse("creation-preparation-refused");
         const int remaining = budgetMs - int(elapsed.elapsed());
         if (remaining <= 0) return refuse("deadline");
         if (editor && !field) return refuse("editor-destroyed");
-        return detail::Sample(w, permit, remaining, controller, true, std::move(action), std::move(source)).run(field);
+        return detail::Sample(w, permit, remaining, controller, true, std::move(action), std::move(source)).run(field, facade);
     }();
     // Include component/helper unwind in this mode's original cooperative cap.
     if (elapsed.elapsed() >= budgetMs) {

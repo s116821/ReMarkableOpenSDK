@@ -60,6 +60,26 @@ signals:
     void workingChanged();
 };
 namespace xofm { namespace libs { namespace library {
+#ifdef READER_SELECTED_VIEW_WITH_CREATION_WITNESS
+// The installed editor keeps its store and its entry-wrapper API separate.
+namespace qml {
+class LibraryFacade : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool isReady READ isReady NOTIFY readyChanged)
+public:
+    QPointer<QObject> result;
+    bool isReady() const { return true; }
+    Q_INVOKABLE QObject *entryForId(const entry::Id &) { return result; }
+signals:
+    void readyChanged(bool);
+};
+}
+class Library : public QObject {
+    Q_OBJECT
+public:
+    qml::LibraryFacade facade;
+};
+#else
 class Library : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool isReady READ isReady WRITE setReady NOTIFY readyChanged)
@@ -73,13 +93,8 @@ public:
     mutable std::function<void()> onReadyRead;
     bool isReady() const { if (onReadyRead) { auto f = std::move(onReadyRead); onReadyRead = {}; f(); } return ready; }
     void setReady(bool value) { if (ready != value) { ready = value; emit readyChanged(); } }
-#ifdef READER_SELECTED_VIEW_WITH_CREATION_WITNESS
-    Q_INVOKABLE QObject *entryForId(const entry::Id &id) {
-        ++calls; lastId = id.text.toUtf8();
-#else
     Q_INVOKABLE QObject *entryForId(const QByteArray &id) {
         ++calls; lastId = id;
-#endif
         if (onLookup) onLookup();
         return result;
     }
@@ -92,7 +107,6 @@ public:
     using Library::Library;
     Q_INVOKABLE QObject *entryForId(int) { return nullptr; }
 };
-#ifndef READER_SELECTED_VIEW_WITH_CREATION_WITNESS
 class DocumentController final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QObject* library READ library WRITE setLibrary NOTIFY libraryChanged)
@@ -107,11 +121,21 @@ signals:
 #endif
 } } }
 using xofm::libs::library::Library;
+#ifndef READER_SELECTED_VIEW_WITH_CREATION_WITNESS
 using xofm::libs::library::AmbiguousLibrary;
+#endif
 using xofm::libs::library::DocumentController;
 static int creationPreparations = 0;
 static std::function<void()> preparationHook;
 static void registerCreationFixture() {
+#ifdef READER_SELECTED_VIEW_WITH_CREATION_WITNESS
+    qmlRegisterSingletonType<QObject>("xofm.libs.library", 1, 0, "Library",
+        [](QQmlEngine *engine, QJSEngine *) -> QObject * {
+            auto *facade = engine->rootContext()->contextProperty("externalFacade").value<QObject *>();
+            if (facade) QQmlEngine::setObjectOwnership(facade, QQmlEngine::CppOwnership);
+            return facade;
+        });
+#endif
     qmlRegisterSingletonType<QObject>("xofm.libs.library", 1, 0, "DocumentController",
         [](QQmlEngine *engine, QJSEngine *) -> QObject * {
             ++creationPreparations;

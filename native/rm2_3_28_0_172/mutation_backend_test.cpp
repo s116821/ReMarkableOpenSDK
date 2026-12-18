@@ -52,7 +52,8 @@ void prepareEditor(EditorView &view, Library &library, xofm::libs::library::Docu
     view.controller.setPageId(config.request.sourcePageId);
     check(view.reader->setProperty("currentPage", config.request.sourceIndex), "select source in QML");
     controller.setLibrary(&library);
-    library.result = &doc;
+    library.facade.result = &doc;
+    view.engine.rootContext()->setContextProperty("externalFacade", &library.facade);
     view.engine.rootContext()->setContextProperty("externalCreation", &controller);
     until([&] { return QGuiApplication::focusWindow() == &view.window && view.window.isActive(); });
     controller.onCall = [&view, &controller, &config, wrongTarget] {
