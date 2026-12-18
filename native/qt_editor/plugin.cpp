@@ -184,12 +184,15 @@ class EditorSession final : public QObject {
                                         '\0' + frame.draft.after, QCryptographicHash::Sha256);
     }
 
-    void insertText(const Endpoint::Lease &lease) {
+    void editText(const Endpoint::Lease &lease) {
         const auto &request = lease->request();
         const auto &draft = request.draft;
         const QString before = utf8(draft.before);
         const QString after = utf8(draft.after);
         const QString text = utf8(draft.text);
+        const bool remove = request.kind == 13;
+        const QString withSpan = before + text + after;
+        const QString withoutSpan = before + after;
         QPointer<QQuickWindow> window = qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow());
         QPointer<EditorSession> self(this);
         const auto live = [&] {
@@ -207,14 +210,20 @@ class EditorSession final : public QObject {
                         QUuid(page.pageId).toRfc4122() != request.facts.page || !guard()) return;
                     const QPointer<QQuickItem> field(item);
                     if (verify) {
-                        matched = field == edited && matchesText(field, before + text + after) && guard();
+                        matched = field == edited && matchesText(field, remove ? withoutSpan : withSpan) && guard();
                         return;
                     }
-                    if (!matchesText(field, before + after) || !guard() || !field) return;
+                    if (!matchesText(field, remove ? withSpan : withoutSpan) || !guard() || !field) return;
                     edited = field;
                     attempted = true;
-                    matched = QMetaObject::invokeMethod(field, "insert", Qt::DirectConnection,
-                                                        Q_ARG(int, int(before.size())), Q_ARG(QString, text));
+                    const int start = int(before.size());
+                    if (remove) {
+                        matched = QMetaObject::invokeMethod(field, "remove", Qt::DirectConnection,
+                            Q_ARG(int, start), Q_ARG(int, start + int(text.size())));
+                    } else {
+                        matched = QMetaObject::invokeMethod(field, "insert", Qt::DirectConnection,
+                            Q_ARG(int, start), Q_ARG(QString, text));
+                    }
                 });
             return matched && result.observed;
         };
@@ -222,7 +231,7 @@ class EditorSession final : public QObject {
         const bool confirmed = live() && visit(false) && live() && visit(true);
         if (!self) return;
         Frame reply;
-        if (confirmed) reply.kind = 15;
+        if (confirmed) reply.kind = remove ? 16 : 15;
         else if (attempted) {
             unresolvedDrafts_.insert(boundary(request));
             reply.kind = 4;
@@ -246,13 +255,13 @@ class EditorSession final : public QObject {
         const auto allowed = [host = QPointer<EditorSession>(this)] {
             return host && !QCoreApplication::closingDown();
         };
-        if (lease->request().kind == 10 || lease->request().kind == 12) {
+        if (lease->request().kind == 10 || lease->request().kind == 12 || lease->request().kind == 13) {
             if (edit_ && edit_->unresolved()) return reject(4, "unresolved-edit");
             auto *owner = endpoint_.connectionOwner(lease);
             if (!owner || (draft_ && draft_->pending())) return reject(4, "pending-draft");
             const auto &request = lease->request();
             if (unresolvedDrafts_.contains(boundary(request))) return reject(4, "retained-draft");
-            if (request.kind == 12) return insertText(lease);
+            if (request.kind == 12 || request.kind == 13) return editText(lease);
             auto binding = std::make_shared<SelectedDraft>(endpoint_, lease, owner);
             if (!binding->start()) return reject(3, "draft-page");
             draft_ = std::move(binding);

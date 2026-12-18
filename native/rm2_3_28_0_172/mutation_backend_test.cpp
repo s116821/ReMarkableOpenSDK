@@ -370,10 +370,25 @@ void hostedEditor(const QString &root, const resident::Frame &original, int sour
     placement.draft.after = "A: 4";
     check(place(13) == 15, "insert text at the selected boundary");
     check(place(14) == 3, "the original boundary is no longer current");
+    placement.kind = 13;
+    const auto turn = placement.draft.text;
+    placement.draft.text.replace("A: 8", "A: 9");
+    check(place(15) == 3, "never remove a changed exchange");
+    placement.draft.text = turn;
+    check(place(16) == 16, "remove just the inserted turn");
+    check(place(17) == 3, "never remove it twice");
+    placement.kind = 12;
+    placement.draft.text = QByteArray::fromHex("f09f9982") + turn;
+    check(place(18) == 15, "insert a turn containing a supplementary character");
+    placement.kind = 13;
+    check(place(19) == 16, "remove a UTF-16 span without cutting into older text");
+    placement.kind = 12;
+    placement.draft.text = turn;
+    check(place(20) == 15, "restore the original exchange at the same boundary");
     peer.disconnectFromServer();
     editor.closeWriteChannel();
     check(editor.waitForFinished(5000) && editor.exitStatus() == QProcess::NormalExit &&
-          editor.exitCode() == 0, "owned editor exits after one insertion");
+          editor.exitCode() == 0, "owned editor exits after reversible edits");
     struct stat leftover{};
     check(::lstat(socketName.constData(), &leftover) != 0 && errno == ENOENT, "editor retired its socket");
 }

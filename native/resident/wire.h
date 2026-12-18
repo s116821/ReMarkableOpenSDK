@@ -80,7 +80,7 @@ inline bool validCapture(const Facts &before,const Capture &c) {
 }
 namespace detail {
 constexpr qsizetype MaxDraftCommit = 32, MaxDraftContext = 60000, MaxDraftText = 4096;
-constexpr qsizetype MaxInsertionText = 16384;
+constexpr qsizetype MaxSpanText = 16384;
 constexpr quint32 MaxDraftInteger = 0x7fffffff;
 
 inline bool validDraftUtf8(const QByteArray &bytes, bool requireNonblank = false) {
@@ -167,13 +167,13 @@ inline std::optional<Frame> decode(const QByteArray &payload) {
             const auto retained=r.number<quint8>();
             if(retained>1)return {};
             f.draft.retained=retained==1;
-        } else if(f.kind==12) {
+        } else if(f.kind==12||f.kind==13) {
             f.facts.document=r.id();
             f.facts.page=r.id();
             auto &d=f.draft;
             d.before=r.draftString(detail::MaxDraftContext);
             d.after=r.draftString(detail::MaxDraftContext-d.before.size());
-            d.text=r.draftString(qMin(detail::MaxInsertionText,
+            d.text=r.draftString(qMin(detail::MaxSpanText,
                 detail::MaxDraftContext-d.before.size()-d.after.size()));
             if(!r.good||d.before.isEmpty()||!detail::validDraftUtf8(d.before)||
                !detail::validDraftUtf8(d.after)||!detail::validDraftUtf8(d.text,true))return {};
@@ -202,7 +202,7 @@ inline std::optional<Frame> decode(const QByteArray &payload) {
         }
     } else if(f.message==3) {
         f.requestDigest=r.take(32);f.kind=r.number<quint8>();
-        if(f.kind>15)return {};
+        if(f.kind>16)return {};
         if(f.kind<12) {
 #ifdef RSDK_DEVELOPMENT_ORDINARY_CLOSE_V1
 #ifdef RSDK_DEVELOPMENT_FIXTURE_REOPEN_V1
@@ -268,12 +268,12 @@ inline QByteArray encode(const Frame &f) {
             if(!validId(f.draft.id))return {};
             w.bytes+=f.draft.id;
             w.number<quint8>(f.draft.retained?1:0);
-        } else if(f.kind==12) {
+        } else if(f.kind==12||f.kind==13) {
             const auto &d=f.draft;
             if(!validId(f.facts.document)||!validId(f.facts.page)||
                d.before.size()>detail::MaxDraftContext||
                d.after.size()>detail::MaxDraftContext-d.before.size()||
-               d.text.size()>detail::MaxInsertionText||
+               d.text.size()>detail::MaxSpanText||
                d.text.size()>detail::MaxDraftContext-d.before.size()-d.after.size())return {};
             w.bytes+=f.facts.document;
             w.bytes+=f.facts.page;
