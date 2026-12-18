@@ -48,7 +48,10 @@ using ValidatedSourceAction = std::function<void(QObject *, QObject *, QObject *
 
 // A return visit need not have keyboard focus. Expose the unique editor
 // only inside the guarded sample of the selected page.
-using ValidatedEditorAction = std::function<void(QQuickItem *, const Observation &,
+struct SelectedEditor {
+    QQuickItem *field, *reader, *device, *scene;
+};
+using ValidatedEditorAction = std::function<void(SelectedEditor, const Observation &,
     const std::function<bool()> &)>;
 // A prefetched previous scene may be hidden. Its controller is borrowed
 // for a synchronous query only. Discard the result if the sample fails.
@@ -600,7 +603,7 @@ public:
             const std::function<bool()> guarded = [&] { return live() && ownsField(); };
             try {
                 if (workerAction) workerAction(creationController, actualId, worker, r, guarded);
-                else if (editorAction) editorAction(field, r, guarded);
+                else if (editorAction) editorAction({field, reader, device, current}, r, guarded);
                 else sourceAction(reader, document, creationController, actualId, r, guarded);
             }
             catch (...) { Observation failed; failed.refusal = workerAction ? QStringLiteral("worker-action-exception") : QStringLiteral("source-action-exception"); return failed; }

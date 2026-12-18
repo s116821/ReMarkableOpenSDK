@@ -11,6 +11,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QProcess>
+#include <QQuickPaintedItem>
 #include <QSocketNotifier>
 #include <cstdio>
 using namespace remarkable;
@@ -213,6 +214,21 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
         }
     };
 
+    const QString replacementText = QStringLiteral("Title\n\nQ: triple that\nA: 8\n\nA: 4");
+    const QString headedText = QStringLiteral("ReMarkableBuddies\n\nQ: triple that\nA: 8\n\nA: 4");
+    const auto checkHeadedEditor = [&] {
+        check(field->property("text").toString() == headedText &&
+              field->property("cursorPosition").toInt() == 7 &&
+              QGuiApplication::focusObject() == field, "pending label preserves editor text, caret and focus");
+    };
+    const auto pendingLabels = [&] {
+        QList<QQuickItem *> matching;
+        for (auto *item : field->childItems()) {
+            if (item->objectName() == QStringLiteral("readerPendingLabel"))
+                matching.append(item);
+        }
+        return matching;
+    };
     QSocketNotifier input(STDIN_FILENO, QSocketNotifier::Read);
     QObject::connect(&input, &QSocketNotifier::activated, &app, [&] {
         char byte;
@@ -233,12 +249,52 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
             return;
         }
         if (count == 1 && byte == 'R') {
-            const auto replacement = QStringLiteral("Title\n\nQ: triple that\nA: 8\n\nA: 4");
-            field->setProperty("text", replacement);
+            field->setProperty("text", replacementText);
             field->setProperty("cursorPosition", int(QStringLiteral("Title\n\nQ: triple that").size()));
             QKeyEvent send(QEvent::KeyPress, Qt::Key_Return, Qt::ControlModifier);
             QCoreApplication::sendEvent(&view.window, &send);
-            check(field->property("text").toString() == replacement, "replacement leaves all text in place");
+            check(field->property("text").toString() == replacementText, "replacement leaves all text in place");
+            return;
+        }
+        if (count == 1 && byte == 'P') {
+            check(field->property("text").toString() == replacementText,
+                  "replacement and failed clearance preserved the existing history");
+            view.window.resize(360, 100);
+            for (QQuickItem *item = field; item && item != view.window.contentItem(); item = item->parentItem()) {
+                item->setWidth(360);
+                item->setHeight(100);
+            }
+            field->setProperty("text", headedText);
+            field->setProperty("cursorPosition", 7);
+            checkHeadedEditor();
+            std::puts("pending-heading-ready");
+            std::fflush(stdout);
+            return;
+        }
+        if (count == 1 && byte == 'V') {
+            const auto labels = pendingLabels();
+            check(labels.size() == 1, "the selected editor has one pending label");
+            auto *label = qobject_cast<QQuickPaintedItem *>(labels.front());
+            check(label && label->isVisible() && label->width() > 0 && label->height() > 0 &&
+                  label->acceptedMouseButtons() == Qt::NoButton && !label->activeFocusOnTab(),
+                  "the pending label is a visible, noninteractive painted item");
+            checkHeadedEditor();
+            std::puts("pending-label-visible");
+            std::fflush(stdout);
+            return;
+        }
+        if (count == 1 && (byte == 'N' || byte == 'D' || byte == 'L')) {
+            if (byte == 'L') {
+                view.current->setPageId(previousPage);
+                view.current->setPageId(config.request.sourcePageId);
+            }
+            if (byte == 'D') {
+                until([&] { return pendingLabels().isEmpty(); }, "disconnect detaches pending label");
+            }
+            check(pendingLabels().isEmpty(), "no pending label remains on the selected editor");
+            checkHeadedEditor();
+            std::puts("pending-label-absent");
+            std::fflush(stdout);
             return;
         }
         check(count == 1 && byte == 'S', "parent requests one user action after the listener is ready");
@@ -255,8 +311,7 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
     std::puts("editor-ready");
     std::fflush(stdout);
     const int status = app.exec();
-    check(field->property("text").toString() == "Title\n\nQ: triple that\nA: 8\n\nA: 4",
-          "replacement and failed clearance preserved the existing history");
+    check(field->property("text").toString() == headedText, "showing progress leaves no document text");
     auto order = config.request.expectedPages;
     order.insert(config.request.sourceIndex + 1, config.request.targetPageId);
     check(controller.calls == 1 && view.document.pages == order, "exactly one editor insertion");
@@ -521,7 +576,51 @@ void hostedEditor(const QString &root, const resident::Frame &original, int sour
     check(inspectInk(precedingPage).kind == 3, "deny an intersecting line outside the portrait page");
     check(inspectInk(precedingPage).kind == 3, "deny when the preceding controller changes page during the query");
 
+    const auto inspectEditor = [&](char command, const char *marker) {
+        output.clear();
+        check(editor.write(&command, 1) == 1, "inspect the pending label in the hosted editor");
+        until([&] {
+            output += editor.readAllStandardOutput();
+            if (editor.state() == QProcess::NotRunning) qFatal("pending label: %s", output.constData());
+            return output.contains(marker);
+        }, "hosted editor reports pending label state", 5000);
+    };
+    inspectEditor('P', "pending-heading-ready\n");
+
+    const auto showPending = [&](const QByteArray &page, quint64 sequence) {
+        auto call = hello;
+        call.message = 2;
+        call.kind = 16;
+        call.server = ready.server;
+        call.facts.document = original.facts.document;
+        call.facts.page = page;
+        call.sequence = sequence;
+        call.operation = QByteArray(16, char(50 + sequence));
+        check(peer.write(resident::encode(call)) > 0, "request pending feedback without a text payload");
+        const auto reply = receive(peer);
+        check(reply.message == 3 && reply.requestDigest == resident::fingerprint(call) &&
+              reply.sequence == sequence && reply.operation == call.operation &&
+              reply.runtime == call.runtime && reply.client == call.client && reply.server == call.server,
+              "pending reply matches the document and page request");
+        if (page == original.facts.page && reply.kind != 19) {
+            editor.waitForReadyRead(100);
+            qWarning("hosted editor: %s", editor.readAllStandardOutput().constData());
+        }
+        return reply.kind;
+    };
+    check(showPending(original.target, 28) == 3, "refuse pending feedback for a different page");
+    inspectEditor('N', "pending-label-absent\n");
+    check(showPending(original.facts.page, 29) == 19, "attach pending feedback on the selected page");
+    inspectEditor('V', "pending-label-visible\n");
+    const auto observed = exchange(0, 30);
+    check(observed.kind == 0 && sameFacts(observed.facts, expected), "the next request preserves page selection");
+    inspectEditor('N', "pending-label-absent\n");
+    check(showPending(original.facts.page, 31) == 19, "attach pending feedback for another request");
+    inspectEditor('L', "pending-label-absent\n");
+    check(showPending(original.facts.page, 32) == 19, "a return visit needs an explicit request");
+    inspectEditor('V', "pending-label-visible\n");
     peer.disconnectFromServer();
+    inspectEditor('D', "pending-label-absent\n");
     editor.closeWriteChannel();
     check(editor.waitForFinished(5000) && editor.exitStatus() == QProcess::NormalExit &&
           editor.exitCode() == 0, "owned editor exits after reversible edits");

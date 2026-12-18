@@ -155,5 +155,28 @@ int main(int argc,char **argv) {
     inkRequest->target=decodedInkRequest->target;
     inkRequest->inkRegion={65535,0,2,1};need(encode(*inkRequest).isEmpty());
     inkReply->inkLines={{0,1871,1,2}};need(encode(*inkReply).isEmpty());
+
+    auto pendingRequest=decode(requestFixture);need(bool(pendingRequest));
+    pendingRequest->kind=16;
+    const auto pendingHeader=requestFixture.left(envelopeSize)+char(16);
+    const auto pendingPayload=pendingHeader+pendingRequest->facts.document+pendingRequest->facts.page;
+    need(encode(*pendingRequest).mid(4)==pendingPayload);
+    const auto decodedPending=decode(pendingPayload);need(bool(decodedPending));
+    need(decodedPending->facts.document==pendingRequest->facts.document&&
+        decodedPending->facts.page==pendingRequest->facts.page&&decodedPending->facts.order.empty());
+    need(!decode(pendingPayload+'x')&&!decode(pendingPayload.chopped(1)));
+    const auto nilId=QByteArray(16,0);
+    need(!decode(pendingHeader+nilId+pendingRequest->facts.page));
+    need(!decode(pendingHeader+pendingRequest->facts.document+nilId));
+    pendingRequest->facts.page=nilId;need(encode(*pendingRequest).isEmpty());
+
+    auto pendingReply=decode(replyFixture);need(bool(pendingReply));
+    pendingReply->kind=19;
+    pendingReply->requestDigest=fingerprint(*decodedPending);
+    const auto pendingReplyPayload=replyFixture.left(envelopeSize)+pendingReply->requestDigest+char(19);
+    need(encode(*pendingReply).mid(4)==pendingReplyPayload);
+    const auto decodedPendingReply=decode(pendingReplyPayload);need(bool(decodedPendingReply));
+    need(decodedPendingReply->kind==19&&decodedPendingReply->requestDigest==pendingReply->requestDigest);
+    need(!decode(pendingReplyPayload+'x')&&!decode(pendingReplyPayload.chopped(1)));
     std::printf("PASS: %d Rust/Qt vectors, %u checks\n",vectorCount,checks);
 }

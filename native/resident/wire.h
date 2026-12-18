@@ -212,6 +212,9 @@ inline std::optional<Frame> decode(const QByteArray &payload) {
             f.target=r.id();
             f.inkRegion=r.inkRect();
             if(f.facts.page==f.target)return {};
+        } else if(f.kind==16) {
+            f.facts.document=r.id();
+            f.facts.page=r.id();
         } else {
 #ifdef RSDK_DEVELOPMENT_ORDINARY_CLOSE_V1
 #ifdef RSDK_DEVELOPMENT_FIXTURE_REOPEN_V1
@@ -237,7 +240,7 @@ inline std::optional<Frame> decode(const QByteArray &payload) {
         }
     } else if(f.message==3) {
         f.requestDigest=r.take(32);f.kind=r.number<quint8>();
-        if(f.kind>18)return {};
+        if(f.kind>19)return {};
         if(f.kind<12) {
 #ifdef RSDK_DEVELOPMENT_ORDINARY_CLOSE_V1
 #ifdef RSDK_DEVELOPMENT_FIXTURE_REOPEN_V1
@@ -332,6 +335,10 @@ inline QByteArray encode(const Frame &f) {
             w.bytes+=f.facts.page;
             w.bytes+=f.target;
             w.inkRect(f.inkRegion);
+        } else if(f.kind==16) {
+            if(!validId(f.facts.document)||!validId(f.facts.page))return {};
+            w.bytes+=f.facts.document;
+            w.bytes+=f.facts.page;
         } else if(f.kind&&f.kind<10&&f.kind!=6&&f.kind!=8){w.facts(f.facts);if(f.kind!=5&&f.kind!=7&&f.kind!=9)w.bytes+=f.target;}
     } else if(f.message==3) {
         if(f.requestDigest.size()!=32)return {};

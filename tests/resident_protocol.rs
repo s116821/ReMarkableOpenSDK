@@ -143,6 +143,70 @@ fn text_edits_require_v4_and_correlate_mutation_replies() {
 }
 
 #[test]
+fn show_pending_is_page_scoped_and_correlates_the_v4_reply() {
+    let page = facts().page();
+    let command = Command::ShowPending(page);
+    assert!(!command.is_effectful());
+
+    let mut client = session();
+    let request = client.begin(OperationId(id(95)), command.clone()).unwrap();
+    let bytes = request.encode().unwrap();
+    let request_tail = &bytes[bytes.len() - 33..];
+    assert_eq!(request_tail[0], 16);
+    assert_eq!(&request_tail[1..17], page.document.as_bytes());
+    assert_eq!(&request_tail[17..], page.page.as_bytes());
+    let reply = response(&request, Reply::PendingShown);
+    let reply_bytes = reply.encode().unwrap();
+    assert_eq!(reply_bytes.last(), Some(&19));
+    assert_eq!(reply_bytes.len(), bytes.len());
+    for (encoded, frame) in [(&bytes, &request), (&reply_bytes, &reply)] {
+        assert_eq!(&Frame::decode(&encoded[4..]).unwrap(), frame);
+        for revision in [1u16, 2, 3] {
+            let mut legacy = encoded.to_vec();
+            legacy[8..10].copy_from_slice(&revision.to_be_bytes());
+            assert!(HistoricalFrame::decode(&legacy).is_err());
+        }
+        let mut extra = encoded[4..].to_vec();
+        extra.push(0);
+        assert!(Frame::decode(&extra).is_err());
+    }
+    for offset in [32, 16] {
+        let mut nil = bytes[4..].to_vec();
+        let start = nil.len() - offset;
+        nil[start..start + 16].fill(0);
+        assert_eq!(Frame::decode(&nil), Err(ProtocolError::InvalidIdentity));
+    }
+
+    assert_eq!(
+        client.complete(&response(&request, Reply::Observed(facts()))),
+        Err(ProtocolError::WrongResponse)
+    );
+    let wrong_digest = Frame {
+        message: Message::Response {
+            request_sha256: [0; 32],
+            reply: Reply::PendingShown,
+        },
+        ..request.clone()
+    };
+    assert_eq!(
+        client.complete(&wrong_digest),
+        Err(ProtocolError::WrongResponse)
+    );
+    assert_eq!(client.complete(&reply), Ok(Reply::PendingShown));
+    let next = client.begin(OperationId(id(96)), Command::Observe).unwrap();
+    assert_eq!(
+        client.complete(&response(&next, Reply::PendingShown)),
+        Err(ProtocolError::WrongResponse)
+    );
+    assert_eq!(
+        client.complete(&response(&next, Reply::Observed(facts()))),
+        Ok(Reply::Observed(facts()))
+    );
+    client.begin(OperationId(id(97)), command).unwrap();
+    assert_eq!(client.close(), LostRequest::NoPendingMutation);
+}
+
+#[test]
 fn previous_ink_correlates_whole_crossing_bounds_without_mutation() {
     let selected = facts().page();
     let previous = id(1);
