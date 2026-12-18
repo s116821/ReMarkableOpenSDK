@@ -261,6 +261,30 @@ live result. Check the saved page before committing history, and reconcile any
 unknown outcome without replay. A verified undo can be reversed by inserting
 the same span at the unchanged boundary.
 
+#### Inspecting ink on the previous page
+
+Send `Command::InspectPreviousInk` (command 15, protocol v4) explicitly to a
+matching supervised editor plugin. Supply the document and selected page UUIDs,
+the immediately preceding page UUID, and a query rectangle. The previous page
+must belong to the same document and already be cached in the editor's
+`Ready` state. Its view may be hidden. The query runs only on request and
+leaves ink, focus, selection and page order unchanged.
+
+The rectangle uses a 1404 × 1872 portrait raster with a top-left origin and
+exclusive right and bottom edges. The adapter assumes the declared
+`defaultPortraitBounds` has the same size and translates by its origin.
+`Reply::PreviousInk` (reply 18, protocol v4) returns 0 to 512 complete
+intersecting line bounds in that raster. A line crossing the query edge retains
+its full bounds. Invalid identities, empty or out-of-raster rectangles,
+unrelated bounds, excess results, or a changed editor binding invalidate the
+observation. Bounds describe the query result at the time of observation and
+confer no edit authority.
+
+Firmware 3.29.2.1 declares
+`SceneController::getLineBoundingRectsToBeSelected(QRect) -> QList<QRect>`.
+That declaration leaves the assumed coordinate mapping, applicability to
+handwriting, completeness of returned bounds and runtime behavior unverified.
+
 ### Firmware and library measurements
 
 The November 25, 2026 readback compared the running stock UI on an RM2 with the

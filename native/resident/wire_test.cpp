@@ -109,5 +109,51 @@ int main(int argc,char **argv) {
     auto visual=decode(read(root+"/22.bin").mid(4));need(bool(visual));
     need(visual->facts.order.empty()&&visual->capture.after.order.empty()&&visual->capture.procedure==2);
     visual->capture.procedure=1;need(encode(*visual).isEmpty());
+    const auto requestFixture=read(root+"/33.bin").mid(4);
+    const auto replyFixture=read(root+"/34.bin").mid(4);
+    auto inkRequest=decode(requestFixture);need(bool(inkRequest));
+    auto inkReply=decode(replyFixture);need(bool(inkReply));
+    // The fixed envelope through the message discriminator precedes each kind.
+    constexpr qsizetype envelopeSize=203;
+    inkRequest->kind=15;
+    inkRequest->target=QByteArray::fromHex("00000000000000000000000000000001");
+    inkRequest->inkRegion={257,514,30,40};
+    const auto requestHeader=requestFixture.left(envelopeSize)+char(15);
+    const auto requestIds=inkRequest->facts.document+inkRequest->facts.page+inkRequest->target;
+    const auto requestPayload=requestHeader+requestIds+QByteArray::fromHex("01010202001e0028");
+    const auto requestBytes=encode(*inkRequest);
+    need(!requestBytes.isEmpty()&&requestBytes.mid(4)==requestPayload);
+    const auto decodedInkRequest=decode(requestPayload);need(bool(decodedInkRequest));
+    need(decodedInkRequest->target==inkRequest->target&&decodedInkRequest->inkRegion.y==514);
+    need(!decode(requestHeader+inkRequest->facts.document+inkRequest->facts.page+
+        inkRequest->facts.page+requestPayload.right(8)));
+    inkRequest->target=inkRequest->facts.page;need(encode(*inkRequest).isEmpty());
+    inkRequest->target=QByteArray(16,0);need(encode(*inkRequest).isEmpty());
+    need(!decode(requestHeader+requestIds.left(32)+QByteArray(16,0)+requestPayload.right(8)));
+
+    // The first line extends beyond the requested rectangle on the left.
+    inkReply->kind=18;
+    inkReply->requestDigest=fingerprint(*decodedInkRequest);
+    inkReply->inkLines={{250,514,20,5},{1403,1871,1,1}};
+    const auto replyHeader=replyFixture.left(envelopeSize)+inkReply->requestDigest+char(18);
+    const auto replyPayload=replyHeader+QByteArray::fromHex("000200fa020200140005057b074f00010001");
+    need(encode(*inkReply).mid(4)==replyPayload);
+    const auto decodedInkReply=decode(replyPayload);need(bool(decodedInkReply));
+    need(decodedInkReply->inkLines.size()==2&&decodedInkReply->inkLines[0].x==250);
+    need(!decode(replyPayload.chopped(1)));
+    need(!decode(replyPayload+'x'));
+    need(!decode(replyHeader+QByteArray::fromHex("0201")+QByteArray(513*8,0)));
+    inkReply->inkLines.assign(MaxInkLines,InkRect{0,0,1,1});
+    need(!encode(*inkReply).isEmpty());
+    inkReply->inkLines.push_back({0,0,1,1});need(encode(*inkReply).isEmpty());
+    inkReply->inkLines.clear();need(encode(*inkReply).mid(4)==replyHeader+QByteArray(2,0));
+    for(const auto &hex: {"0000000000000001","ffff000000020001","0000074f00010002"}) {
+        const auto bad=QByteArray::fromHex(hex);
+        need(!decode(requestHeader+requestIds+bad));
+        need(!decode(replyHeader+QByteArray::fromHex("0001")+bad));
+    }
+    inkRequest->target=decodedInkRequest->target;
+    inkRequest->inkRegion={65535,0,2,1};need(encode(*inkRequest).isEmpty());
+    inkReply->inkLines={{0,1871,1,2}};need(encode(*inkReply).isEmpty());
     std::printf("PASS: %d Rust/Qt vectors, %u checks\n",vectorCount,checks);
 }

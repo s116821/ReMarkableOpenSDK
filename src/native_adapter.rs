@@ -292,6 +292,47 @@ fn validate_submitted_draft(revision: u32, text: &str) -> Result<()> {
     Ok(())
 }
 
+const MAX_INK_RECTS: usize = 512;
+
+/// Whole ink bounds in the 1404 by 1872 portrait raster, with exclusive ends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct InkRect {
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub height: u16,
+}
+
+impl std::fmt::Debug for InkRect {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InkRect").finish_non_exhaustive()
+    }
+}
+
+impl InkRect {
+    fn right(self) -> u32 {
+        u32::from(self.x) + u32::from(self.width)
+    }
+
+    fn bottom(self) -> u32 {
+        u32::from(self.y) + u32::from(self.height)
+    }
+
+    fn validate(self) -> Result<()> {
+        if self.width == 0 || self.height == 0 || self.right() > 1404 || self.bottom() > 1872 {
+            return Err(ProtocolError::Malformed);
+        }
+        Ok(())
+    }
+
+    fn intersects(self, other: Self) -> bool {
+        u32::from(self.x) < other.right()
+            && u32::from(other.x) < self.right()
+            && u32::from(self.y) < other.bottom()
+            && u32::from(other.y) < self.bottom()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     /// Explicit development ordinary Reader close. Not save completion.
@@ -309,6 +350,12 @@ pub enum Command {
     CaptureVisual,
     /// Read-only capture bracketed by two full-order source samples.
     CaptureSource(ReaderFacts),
+    /// Observe whole ink bounds on the immediately preceding page in the same document.
+    InspectPreviousInk {
+        selected: PageKey,
+        previous: Uuid,
+        region: InkRect,
+    },
     InsertAfter(InsertAfter),
     /// Read-only; target presence cannot by itself establish attribution.
     Reconcile(InsertAfter),
@@ -369,6 +416,8 @@ pub enum Reply {
     Observed(ReaderFacts),
     Captured(HistoricalCapture),
     VisualCaptured(HistoricalVisual),
+    /// Historical whole ink bounds. This observation grants no authority to edit.
+    PreviousInk(Vec<InkRect>),
     /// Attributed native forward plus exact after-order, NOT durable commit.
     InsertionObserved {
         target: PageKey,
@@ -419,6 +468,7 @@ impl std::fmt::Debug for Reply {
             Self::VisualCaptured(capture) => {
                 f.debug_tuple("VisualCaptured").field(capture).finish()
             }
+            Self::PreviousInk(rects) => f.debug_tuple("PreviousInk").field(&rects.len()).finish(),
             Self::InsertionObserved {
                 target,
                 after_order,
@@ -569,9 +619,9 @@ impl Frame {
         if revision < 4
             && matches!(
                 &self.message,
-                Message::Request(Command::CaptureVisual)
+                Message::Request(Command::CaptureVisual | Command::InspectPreviousInk { .. })
                     | Message::Response {
-                        reply: Reply::VisualCaptured(_),
+                        reply: Reply::VisualCaptured(_) | Reply::PreviousInk(_),
                         ..
                     }
             )
@@ -677,6 +727,19 @@ impl Frame {
                     }
                     Command::Observe => w.u8(0),
                     Command::CaptureVisual => w.u8(6),
+                    Command::InspectPreviousInk {
+                        selected,
+                        previous,
+                        region,
+                    } => {
+                        if selected.page == *previous {
+                            return Err(ProtocolError::InvalidIdentity);
+                        }
+                        w.u8(15);
+                        w.page(*selected);
+                        w.uuid(*previous);
+                        w.ink_rect(*region)?;
+                    }
                     Command::CaptureSource(expected) => {
                         if expected.order.len() > 17 {
                             return Err(ProtocolError::InvalidOrder);
@@ -868,6 +931,16 @@ impl Frame {
                     Reply::DraftCleared => w.u8(14),
                     Reply::TextInserted => w.u8(15),
                     Reply::TextRemoved => w.u8(16),
+                    Reply::PreviousInk(rects) => {
+                        if rects.len() > MAX_INK_RECTS {
+                            return Err(ProtocolError::TooLarge);
+                        }
+                        w.u8(18);
+                        w.u16(rects.len() as u16);
+                        for rect in rects {
+                            w.ink_rect(*rect)?;
+                        }
+                    }
                 }
             }
         }
@@ -976,6 +1049,18 @@ impl Frame {
                 }
                 0 => Command::Observe,
                 6 if revision >= 4 => Command::CaptureVisual,
+                15 if revision >= 4 => {
+                    let selected = r.page()?;
+                    let previous = r.uuid()?;
+                    if selected.page == previous {
+                        return Err(ProtocolError::InvalidIdentity);
+                    }
+                    Command::InspectPreviousInk {
+                        selected,
+                        previous,
+                        region: r.ink_rect()?,
+                    }
+                }
                 5 if revision >= 3 => {
                     let expected = r.facts()?;
                     if expected.order.len() > 17 {
@@ -1044,6 +1129,13 @@ impl Frame {
                     14 if revision >= 4 => Reply::DraftCleared,
                     15 if revision >= 4 => Reply::TextInserted,
                     16 if revision >= 4 => Reply::TextRemoved,
+                    18 if revision >= 4 => {
+                        let count = usize::from(r.u16()?);
+                        if count > MAX_INK_RECTS {
+                            return Err(ProtocolError::TooLarge);
+                        }
+                        Reply::PreviousInk((0..count).map(|_| r.ink_rect()).collect::<Result<_>>()?)
+                    }
                     0 => Reply::Observed(r.facts()?),
                     8 if revision >= 4 => {
                         let dimensions = [r.u32()?, r.u32()?];
@@ -1183,6 +1275,14 @@ impl Writer {
         self.uuid(v.document);
         self.uuid(v.page);
     }
+    fn ink_rect(&mut self, rect: InkRect) -> Result<()> {
+        rect.validate()?;
+        self.u16(rect.x);
+        self.u16(rect.y);
+        self.u16(rect.width);
+        self.u16(rect.height);
+        Ok(())
+    }
     fn order(&mut self, v: &[Uuid]) {
         self.u16(v.len() as u16);
         for id in v {
@@ -1232,6 +1332,16 @@ impl Reader<'_> {
             document: self.uuid()?,
             page: self.uuid()?,
         })
+    }
+    fn ink_rect(&mut self) -> Result<InkRect> {
+        let rect = InkRect {
+            x: self.u16()?,
+            y: self.u16()?,
+            width: self.u16()?,
+            height: self.u16()?,
+        };
+        rect.validate()?;
+        Ok(rect)
     }
     fn order(&mut self) -> Result<Vec<Uuid>> {
         let count = usize::from(self.u16()?);
@@ -1491,6 +1601,12 @@ impl Session {
             (Command::ObserveClosed, Reply::ClosedObserved) => true,
             (Command::Observe, Reply::Observed(_)) => true,
             (Command::CaptureVisual, Reply::VisualCaptured(_)) => true,
+            (Command::InspectPreviousInk { region, .. }, Reply::PreviousInk(rects)) => {
+                rects.len() <= MAX_INK_RECTS
+                    && rects
+                        .iter()
+                        .all(|rect| rect.validate().is_ok() && rect.intersects(*region))
+            }
             (Command::CaptureSource(expected), Reply::Captured(capture)) => {
                 capture.before() == expected && capture.after() == expected
             }

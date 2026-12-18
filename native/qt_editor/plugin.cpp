@@ -1,7 +1,11 @@
 // Explicit Qt generic plugin for a single supervised Reader session.
 #include <QGenericPlugin>
+#include <QRect>
 #include <QSet>
+#include <cmath>
 #include <memory>
+#include <optional>
+#include <utility>
 #include "../resident/activation.h"
 #include "../resident/editor_insertion.h"
 #include "../resident/loaded_artifact.h"
@@ -180,6 +184,50 @@ bool matchesText(const QPointer<QQuickItem> &field, const QString &expected) {
     return field && field->property("text").toString() == expected;
 }
 
+// The request uses raster coordinates. Only accept a unit-scale, integral
+// translation from that raster to the previous controller's portrait bounds.
+std::optional<std::vector<InkRect>> previousInk(QQuickWindow *window, const Frame &request,
+                                                const std::function<bool()> &live) {
+    std::optional<std::vector<InkRect>> result;
+    const auto sample = reader_selected::observeCreationJoin(window, live,
+        reader_selected::MaxObservationMs, {}, {}, nullptr, {},
+        [&](QObject *controller, const QString &previousId, const reader_selected::Observation &page,
+            const std::function<bool()> &guard) {
+            QPointer<QObject> source(controller);
+            if (QUuid(page.documentId).toRfc4122() != request.facts.document ||
+                QUuid(page.pageId).toRfc4122() != request.facts.page ||
+                QUuid(previousId).toRfc4122() != request.target || !guard() || !source) return;
+            const auto geometry = source->property("defaultPortraitBounds");
+            if (!guard() || !source || geometry.metaType().id() != QMetaType::QRectF) return;
+            const QRectF bounds = geometry.toRectF();
+            if (bounds.width() != 1404 || bounds.height() != 1872 ||
+                !std::isfinite(bounds.x()) || !std::isfinite(bounds.y()) ||
+                std::abs(bounds.x()) > 1404 || std::abs(bounds.y()) > 1872 ||
+                std::trunc(bounds.x()) != bounds.x() || std::trunc(bounds.y()) != bounds.y()) return;
+            const QPoint origin = bounds.topLeft().toPoint();
+            const QRect portrait(origin, QSize(1404, 1872));
+            const auto &box = request.inkRegion;
+            const QRect area = QRect(box.x, box.y, box.width, box.height).translated(origin);
+            QList<QRect> lines;
+            if (!QMetaObject::invokeMethod(source.data(), "getLineBoundingRectsToBeSelected", Qt::DirectConnection,
+                    Q_RETURN_ARG(QList<QRect>, lines), Q_ARG(QRect, area)) ||
+                !guard() || !source || lines.size() > qsizetype(MaxInkLines) ||
+                source->property("defaultPortraitBounds") != geometry || !guard()) return;
+            std::vector<InkRect> checked;
+            checked.reserve(std::size_t(lines.size()));
+            for (const auto &line : std::as_const(lines)) {
+                if (!line.isValid() || !portrait.contains(line) || !area.intersects(line)) return;
+                // Keep the whole footprint, including any part outside the query.
+                const auto raster = line.translated(-origin);
+                checked.push_back({quint16(raster.x()), quint16(raster.y()),
+                                   quint16(raster.width()), quint16(raster.height())});
+            }
+            result = std::move(checked);
+        });
+    if (!sample.observed || !live()) return std::nullopt;
+    return result;
+}
+
 class EditorSession final : public QObject {
     std::unique_ptr<Activation> admission_;
     Endpoint endpoint_;
@@ -263,7 +311,21 @@ class EditorSession final : public QObject {
         const auto allowed = [host = QPointer<EditorSession>(this)] {
             return host && !QCoreApplication::closingDown();
         };
-        if (lease->request().kind == 10 || lease->request().kind == 12 ||
+        if (lease->request().kind == 15) {
+            if (edit_ && edit_->unresolved()) return reject(4, "unresolved-edit");
+            if (draft_ && draft_->pending()) return reject(4, "pending-draft");
+            QPointer<EditorSession> self(this);
+            QPointer<QQuickWindow> window = qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow());
+            auto lines = previousInk(window, lease->request(), [&] {
+                return self && window && self->endpoint_.admits(lease);
+            });
+            if (!self) return;
+            if (!lines) return reject(3, "previous-ink");
+            Frame reply;
+            reply.kind = 18;
+            reply.inkLines = std::move(*lines);
+            endpoint_.finish(lease, std::move(reply));
+        } else if (lease->request().kind == 10 || lease->request().kind == 12 ||
             lease->request().kind == 13 || lease->request().kind == 14) {
             if (edit_ && edit_->unresolved()) return reject(4, "unresolved-edit");
             auto *owner = endpoint_.connectionOwner(lease);

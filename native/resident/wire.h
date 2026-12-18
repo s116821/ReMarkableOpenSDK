@@ -15,6 +15,7 @@ namespace remarkable::resident {
 constexpr qsizetype MaxFrame = 65536;
 constexpr qsizetype MaxCapturePng = 1048576, MaxCaptureFrame = MaxCapturePng + MaxFrame;
 constexpr std::size_t MaxPages = 2048;
+constexpr std::size_t MaxInkLines = 512;
 using Id = QByteArray; // Exactly sixteen nonzero bytes, validated on the wire.
 inline bool validId(const Id &id) { return id.size()==16 && id!=QByteArray(16,0); }
 struct Facts {
@@ -35,6 +36,13 @@ struct DraftPayload {
     bool retained=false;
     quint16 replaceStart=0, replaceEnd=0; // UTF-8 byte range inside after (request 14).
 };
+struct InkRect {
+    quint16 x=0,y=0,width=0,height=0;
+};
+inline bool validInkRect(const InkRect &rect) {
+    return rect.width && rect.height &&
+        quint32(rect.x)+rect.width<=1404 && quint32(rect.y)+rect.height<=1872;
+}
 struct Frame {
     // Exact wire runtime: three digests, boot UUID, PID, start ticks, activation UUID.
     QByteArray runtime;
@@ -49,6 +57,8 @@ struct Frame {
     bool targetPresent=false;
     unsigned char rejection=0;
     DraftPayload draft;
+    InkRect inkRegion;
+    std::vector<InkRect> inkLines;
 };
 inline bool validFacts(const Facts &facts) {
     if(!validId(facts.document)||!validId(facts.page)||facts.order.empty()||facts.order.size()>MaxPages)return false;
@@ -106,6 +116,11 @@ public:
         return good?qFromBigEndian<T>(reinterpret_cast<const uchar*>(bytes.constData())):T{};
     }
     Id id(){auto value=take(16);if(!validId(value))good=false;return value;}
+    InkRect inkRect() {
+        const InkRect rect{number<quint16>(),number<quint16>(),number<quint16>(),number<quint16>()};
+        if(!validInkRect(rect))good=false;
+        return rect;
+    }
     QByteArray draftString(qsizetype limit) {
         const auto size=number<quint16>();
         if(size>limit){good=false;return {};}
@@ -135,6 +150,12 @@ public:
     void order(const std::vector<Id> &ids){number<quint16>(quint16(ids.size()));for(const auto &id:ids)bytes+=id;}
     void facts(const Facts &value){bytes+=value.document;bytes+=value.page;order(value.order);}
     void draftString(const QByteArray &value){number<quint16>(quint16(value.size()));bytes+=value;}
+    void inkRect(const InkRect &rect) {
+        number<quint16>(rect.x);
+        number<quint16>(rect.y);
+        number<quint16>(rect.width);
+        number<quint16>(rect.height);
+    }
 };
 }
 inline std::optional<Frame> decode(const QByteArray &payload) {
@@ -185,6 +206,12 @@ inline std::optional<Frame> decode(const QByteArray &payload) {
                 detail::MaxDraftContext-d.before.size()-d.after.size()));
             if(!r.good||d.before.isEmpty()||!detail::validDraftUtf8(d.before)||
                !detail::validDraftUtf8(d.after)||!detail::validDraftUtf8(d.text,true))return {};
+        } else if(f.kind==15) {
+            f.facts.document=r.id();
+            f.facts.page=r.id();
+            f.target=r.id();
+            f.inkRegion=r.inkRect();
+            if(f.facts.page==f.target)return {};
         } else {
 #ifdef RSDK_DEVELOPMENT_ORDINARY_CLOSE_V1
 #ifdef RSDK_DEVELOPMENT_FIXTURE_REOPEN_V1
@@ -210,7 +237,7 @@ inline std::optional<Frame> decode(const QByteArray &payload) {
         }
     } else if(f.message==3) {
         f.requestDigest=r.take(32);f.kind=r.number<quint8>();
-        if(f.kind>17)return {};
+        if(f.kind>18)return {};
         if(f.kind<12) {
 #ifdef RSDK_DEVELOPMENT_ORDINARY_CLOSE_V1
 #ifdef RSDK_DEVELOPMENT_FIXTURE_REOPEN_V1
@@ -236,6 +263,12 @@ inline std::optional<Frame> decode(const QByteArray &payload) {
         } else if(f.kind==2||f.kind==6) {
             f.facts=r.facts();const auto present=r.number<quint8>();if(present>1)return {};f.targetPresent=present;
         } else if(f.kind==3) {f.rejection=r.number<quint8>();if(f.rejection>4)return {};}
+        else if(f.kind==18) {
+            const auto count=r.number<quint16>();
+            if(!r.good||count>MaxInkLines||r.remaining()!=qsizetype(count)*8)return {};
+            f.inkLines.reserve(count);
+            for(unsigned n=0;n<count&&r.good;++n)f.inkLines.push_back(r.inkRect());
+        }
         else if(f.kind==12||f.kind==17) {
             f.draft.id=r.id();
             f.draft.revision=r.number<quint32>();
@@ -292,6 +325,13 @@ inline QByteArray encode(const Frame &f) {
             w.draftString(d.before);
             w.draftString(d.after);
             w.draftString(d.text);
+        } else if(f.kind==15) {
+            if(!validId(f.facts.document)||!validId(f.facts.page)||!validId(f.target)||
+               f.facts.page==f.target||!validInkRect(f.inkRegion))return {};
+            w.bytes+=f.facts.document;
+            w.bytes+=f.facts.page;
+            w.bytes+=f.target;
+            w.inkRect(f.inkRegion);
         } else if(f.kind&&f.kind<10&&f.kind!=6&&f.kind!=8){w.facts(f.facts);if(f.kind!=5&&f.kind!=7&&f.kind!=9)w.bytes+=f.target;}
     } else if(f.message==3) {
         if(f.requestDigest.size()!=32)return {};
@@ -305,6 +345,14 @@ inline QByteArray encode(const Frame &f) {
         else if(f.kind==1){w.bytes+=f.facts.document;w.bytes+=f.target;w.order(f.facts.order);}
         else if(f.kind==2||f.kind==6){w.facts(f.facts);w.number<quint8>(f.targetPresent?1:0);}
         else if(f.kind==3)w.number<quint8>(f.rejection);
+        else if(f.kind==18) {
+            if(f.inkLines.size()>MaxInkLines)return {};
+            w.number<quint16>(quint16(f.inkLines.size()));
+            for(const auto &rect:f.inkLines) {
+                if(!validInkRect(rect))return {};
+                w.inkRect(rect);
+            }
+        }
         else if(f.kind==12||f.kind==17) {
             if(!validId(f.draft.id)||f.draft.text.size()>detail::MaxDraftText)return {};
             w.bytes+=f.draft.id;
