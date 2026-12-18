@@ -181,6 +181,30 @@ impl Client {
         self.retire_on_error(result)
     }
 
+    /// Offer a temporary label in one nonblocking write on an existing peer.
+    /// Success means queued, never displayed. This is the last operation on
+    /// the connection. Close it to dismiss the label without waiting for Qt.
+    pub fn try_show_pending(
+        &mut self,
+        operation: OperationId,
+        page: PageKey,
+        deadline: Instant,
+        progress: &mut dyn FnMut() -> io::Result<()>,
+    ) -> std::result::Result<(), TransportError> {
+        let result = self.service_io(deadline, progress, |mut stream, session, serviced| {
+            check_progress(deadline, serviced)?;
+            let bytes = session
+                .begin(operation, Command::ShowPending(page))?
+                .encode()?;
+            check_progress(deadline, serviced)?;
+            if stream.write(&bytes)? != bytes.len() {
+                return Err(io::Error::from(io::ErrorKind::WriteZero).into());
+            }
+            Ok(())
+        });
+        self.retire_on_error(result)
+    }
+
     /// Send one authenticated, nonmutating listener request. The setup deadline
     /// bounds the send. There is no idle typing deadline on the client.
     pub fn start_wait_for_draft(

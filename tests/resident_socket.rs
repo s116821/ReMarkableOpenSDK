@@ -271,7 +271,7 @@ fn authenticated_client_against_qt_endpoint() {
     let mut client = Client::connect(
         directory,
         uid,
-        identity.scope,
+        identity.scope.clone(),
         OperationId(id(50)),
         Instant::now() + Duration::from_secs(2),
     )
@@ -343,6 +343,7 @@ fn authenticated_client_against_qt_endpoint() {
     assert_eq!(capture.dimensions(), [160, 120]);
     assert!(capture.png().len() > MAX_FRAME);
     assert_eq!(capture.procedure(), CAPTURE_PROCEDURE);
+    let page = source.page();
     let mut digest = [0; 32];
     let error = client
         .execute(
@@ -366,9 +367,33 @@ fn authenticated_client_against_qt_endpoint() {
         }
     );
     assert_eq!(client.close(), error.lost);
+    // The server intentionally never replies to the optional label.
+    let mut scope = identity.scope;
+    scope.connection = id(56);
+    let mut display = Client::connect(
+        File::open(path.trim()).unwrap(),
+        uid,
+        scope,
+        OperationId(id(57)),
+        Instant::now() + Duration::from_secs(2),
+    )
+    .unwrap();
+    display
+        .try_show_pending(
+            OperationId(id(58)),
+            page,
+            Instant::now() + Duration::from_secs(2),
+            &mut || Ok(()),
+        )
+        .unwrap();
+    let mut received = String::new();
+    output.read_line(&mut received).unwrap();
+    assert_eq!(received, "progress-received\n");
+    assert_eq!(display.close(), LostRequest::NoPendingMutation);
+    assert_eq!(client.close(), error.lost);
     server.0.stdin.take().unwrap().write_all(b"Q").unwrap();
     let mut count = String::new();
     output.read_line(&mut count).unwrap();
-    assert_eq!(count, "submissions=5\n");
+    assert_eq!(count, "submissions=6\n");
     assert!(server.0.wait().unwrap().success());
 }

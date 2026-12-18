@@ -1,5 +1,8 @@
 // Explicit Qt generic plugin for a single supervised Reader session.
+#include <QFontMetricsF>
 #include <QGenericPlugin>
+#include <QPainter>
+#include <QQuickPaintedItem>
 #include <QRect>
 #include <QSet>
 #include <cmath>
@@ -228,11 +231,133 @@ std::optional<std::vector<InkRect>> previousInk(QQuickWindow *window, const Fram
     return result;
 }
 
+// Render beside the first line without entering the editor's text or undo stack.
+// No input filter, focus request, clipboard operation or animation is needed.
+class PendingLabel final : public QQuickPaintedItem {
+    Q_OBJECT
+    QFont font_;
+    const QString label_ = QStringLiteral("Working\u2026");
+
+    bool watch(QObject *object, const char *name) {
+        const auto *meta = object->metaObject();
+        const auto property = meta->property(meta->indexOfProperty(name));
+        if (!property.isValid()) return false;
+        if (property.isConstant()) return true;
+        return property.hasNotifySignal() && connect(object, property.notifySignal(), this,
+            metaObject()->method(metaObject()->indexOfSlot("retire()")));
+    }
+
+public slots:
+    void retire() {
+        if (retired_) return;
+        retired_ = true;
+        setVisible(false);
+        // The next request may inspect the same scene before deferred deletion.
+        setParentItem(nullptr);
+        deleteLater();
+    }
+
+public:
+    void paint(QPainter *painter) override {
+        painter->setFont(font_);
+        painter->setPen(Qt::black);
+        painter->drawText(boundingRect(), Qt::AlignCenter, label_);
+    }
+
+    bool prepare(const reader_selected::SelectedEditor &selected, QQuickWindow *window,
+                 QObject *peer, const std::function<bool()> &guard, const char *&stage) {
+        auto *field = selected.field;
+        stage = "pending-heading";
+        bool valid = false;
+        if (field->property("textFormat").toInt(&valid) != Qt::PlainText || !valid || !guard()) return false;
+        const auto text = field->property("text").toString();
+        const auto end = text.indexOf(QLatin1Char('\n'));
+        if (end < 1 || end > 128 || text.left(end).trimmed().isEmpty() || !guard()) return false;
+        const auto position = [&](int offset, QRectF &rect) {
+            return QMetaObject::invokeMethod(field, "positionToRectangle", Qt::DirectConnection,
+                Q_RETURN_ARG(QRectF, rect), Q_ARG(int, offset)) && guard();
+        };
+        stage = "pending-line";
+        QRectF first, last;
+        if (!position(0, first) || !position(int(end), last) || first.y() != last.y() ||
+            !(last.x() > first.x()) || !(last.height() >= 8 && last.height() <= 256)) return false;
+        font_ = field->property("font").value<QFont>();
+        if (!guard()) return false;
+        font_.setPixelSize(qRound(last.height() * 0.72));
+        const QFontMetricsF metrics(font_);
+        const QRectF slot(last.right() + last.height(), last.y(),
+                          std::ceil(metrics.horizontalAdvance(label_)) + 4, last.height());
+        stage = "pending-space";
+        const QRectF viewport(QPointF{}, window->size());
+        // TextEdit's boundingRect ends at the painted text. The free space
+        // beside the heading is inside its layout, outside that ink bound.
+        const QRectF layout(0, 0, field->width(), field->height());
+        if (!layout.contains(slot) || !viewport.contains(field->mapRectToScene(slot)) ||
+            !guard()) return false;
+        for (auto *ancestor = field->parentItem(); ancestor; ancestor = ancestor->parentItem())
+            if (ancestor->clip() && !ancestor->boundingRect().contains(field->mapRectToItem(ancestor, slot)))
+                return false;
+        stage = "pending-lifetime";
+        for (auto *item : {selected.reader, selected.device, selected.scene, field}) {
+            connect(item, &QObject::destroyed, this, &PendingLabel::retire);
+            connect(item, &QQuickItem::visibleChanged, this, &PendingLabel::retire);
+            connect(item, &QQuickItem::enabledChanged, this, &PendingLabel::retire);
+            connect(item, &QQuickItem::parentChanged, this, &PendingLabel::retire);
+            connect(item, &QQuickItem::windowChanged, this, &PendingLabel::retire);
+        }
+        if (!watch(selected.reader, "currentPageId") || !watch(selected.reader, "document") ||
+            !watch(selected.device, "sceneView") || !watch(selected.scene, "pageId") ||
+            !watch(field, "text") || !watch(field, "font")) return false;
+        connect(field, &QQuickItem::widthChanged, this, &PendingLabel::retire);
+        connect(window, &QWindow::activeChanged, this, &PendingLabel::retire);
+        connect(window, &QWindow::widthChanged, this, &PendingLabel::retire);
+        connect(window, &QWindow::heightChanged, this, &PendingLabel::retire);
+        connect(peer, &QObject::destroyed, this, &PendingLabel::retire);
+        if (auto *socket = qobject_cast<QLocalSocket *>(peer))
+            connect(socket, &QLocalSocket::disconnected, this, &PendingLabel::retire);
+        setObjectName(QStringLiteral("readerPendingLabel"));
+        setAcceptedMouseButtons(Qt::NoButton);
+        setAcceptTouchEvents(false);
+        setPosition(slot.topLeft());
+        setSize(slot.size());
+        return guard();
+    }
+
+private:
+    bool retired_ = false;
+};
+
 class EditorSession final : public QObject {
     std::unique_ptr<Activation> admission_;
     Endpoint endpoint_;
     std::unique_ptr<EditorInsertion> edit_;
     std::shared_ptr<SelectedDraft> draft_;
+    QPointer<PendingLabel> pendingLabel_;
+
+    bool showPending(const Endpoint::Lease &lease, const char *&stage) {
+        const QPointer<EditorSession> self(this);
+        const QPointer<QQuickWindow> window = qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow());
+        const QPointer<QObject> peer = endpoint_.connectionOwner(lease);
+        const auto live = [&] { return self && window && peer && self->endpoint_.admits(lease); };
+        if (!live()) return false;
+        const auto &target = lease->request().facts;
+        const auto sample = reader_selected::observeCreationJoin(window, live,
+            reader_selected::MaxObservationMs, {}, {}, nullptr,
+            [&](reader_selected::SelectedEditor selected, const reader_selected::Observation &page,
+                const std::function<bool()> &guard) {
+                if (QUuid(page.documentId).toRfc4122() != target.document ||
+                    QUuid(page.pageId).toRfc4122() != target.page || !guard()) return;
+                auto label = std::make_unique<PendingLabel>();
+                if (!label->prepare(selected, window, peer, guard, stage)) return;
+                stage = "pending-attach";
+                // Parenting changes the observed scene. Do it only after the final guard.
+                QPointer<QQuickItem> field(selected.field);
+                pendingLabel_ = label.release();
+                pendingLabel_->setParent(peer);
+                if (self && field && pendingLabel_) pendingLabel_->setParentItem(field);
+            });
+        return sample.observed && live() && pendingLabel_ && pendingLabel_->isVisible();
+    }
     // A different transcript is not evidence that a prior edit was reconciled.
     QSet<QByteArray> unresolvedDrafts_;
     static QByteArray boundary(const Frame &frame) {
@@ -260,11 +385,11 @@ class EditorSession final : public QObject {
             bool matched = false;
             const auto result = reader_selected::observeCreationJoin(window, live,
                 reader_selected::MaxObservationMs, {}, {}, nullptr,
-                [&](QQuickItem *item, const reader_selected::Observation &page,
+                [&](reader_selected::SelectedEditor selected, const reader_selected::Observation &page,
                     const std::function<bool()> &guard) {
                     if (QUuid(page.documentId).toRfc4122() != request.facts.document ||
                         QUuid(page.pageId).toRfc4122() != request.facts.page || !guard()) return;
-                    const QPointer<QQuickItem> field(item);
+                    const QPointer<QQuickItem> field(selected.field);
                     if (verify) {
                         matched = field == edited && matchesText(field, remove ? withoutSpan : withSpan) && guard();
                         return;
@@ -299,6 +424,10 @@ class EditorSession final : public QObject {
     }
 
     void dispatch(Endpoint::Lease lease) {
+        if (pendingLabel_) {
+            pendingLabel_->retire();
+            pendingLabel_.clear();
+        }
         const auto reject = [&](quint8 reason, const char *stage) {
             Frame reply;
             reply.kind = 3;
@@ -311,7 +440,18 @@ class EditorSession final : public QObject {
         const auto allowed = [host = QPointer<EditorSession>(this)] {
             return host && !QCoreApplication::closingDown();
         };
-        if (lease->request().kind == 15) {
+        if (lease->request().kind == 16) {
+            QPointer<EditorSession> self(this);
+            const char *stage = "pending-selection";
+            const bool shown = showPending(lease, stage);
+            if (!self) return;
+            if (!shown) reportEditorRefusal(stage);
+            Frame reply;
+            reply.kind = shown ? 19 : 3;
+            if (!shown) reply.rejection = 3;
+            if ((!endpoint_.finish(lease, std::move(reply)) || !shown) && self && pendingLabel_)
+                pendingLabel_->retire();
+        } else if (lease->request().kind == 15) {
             // Like Observe, this query neither consumes nor settles a prior edit.
             QPointer<EditorSession> self(this);
             QPointer<QQuickWindow> window = qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow());

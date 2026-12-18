@@ -261,6 +261,32 @@ live result. Check the saved page before committing history, and reconcile any
 unknown outcome without replay. A verified undo can be reversed by inserting
 the same span at the unchanged boundary.
 
+#### Showing progress beside a heading
+
+After presenting a question, call `Client::try_show_pending` on the
+existing editor connection. This makes one nonblocking write and leaves
+the response unread. Success means the request was queued. Reserve the
+connection for this label until it closes. Use only a page already identified by the
+application as its conversation destination. The request carries the
+document and page IDs. The supervised editor verifies the selected field
+and checks for room beside its first line before showing **Working…**.
+
+Clients that need a receipt can instead submit `Command::ShowPending(page)`
+through the ordinary request API. `Reply::PendingShown` acknowledges
+attachment of the label. It does not
+confirm a physical screen refresh. No text, cursor movement, undo step or
+ink is added. A change to the page, field text or connection removes the
+label. The next request on the same connection also removes it. Release
+the connection when the wait ends, including on failure or cancellation.
+The existing 30-second idle timeout can also close the connection during
+a long model request. Reconnect before delivering the answer. Visibility
+and space beside the heading are checked at attachment.
+
+Use matching protocol v4 builds with command 16 and reply 19. Older
+plugins can refuse or disconnect. A missing label should never prevent
+the answer. The hosted editor exercises this lifecycle. Check legibility
+and timing separately on the target display.
+
 #### Inspecting ink on the previous page
 
 Send `Command::InspectPreviousInk` (command 15, protocol v4) explicitly to a

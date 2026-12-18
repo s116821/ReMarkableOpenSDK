@@ -361,6 +361,8 @@ pub enum Command {
         previous: Uuid,
         region: InkRect,
     },
+    /// Show transient progress on the active editor for this page.
+    ShowPending(PageKey),
     InsertAfter(InsertAfter),
     /// Read-only; target presence cannot by itself establish attribution.
     Reconcile(InsertAfter),
@@ -423,6 +425,7 @@ pub enum Reply {
     VisualCaptured(HistoricalVisual),
     /// Historical whole ink bounds. This observation grants no authority to edit.
     PreviousInk(Vec<InkRect>),
+    PendingShown,
     /// Attributed native forward plus exact after-order, NOT durable commit.
     InsertionObserved {
         target: PageKey,
@@ -474,6 +477,7 @@ impl std::fmt::Debug for Reply {
                 f.debug_tuple("VisualCaptured").field(capture).finish()
             }
             Self::PreviousInk(rects) => f.debug_tuple("PreviousInk").field(&rects.len()).finish(),
+            Self::PendingShown => f.write_str("PendingShown"),
             Self::InsertionObserved {
                 target,
                 after_order,
@@ -632,11 +636,14 @@ impl Frame {
         if revision < 4
             && matches!(
                 &self.message,
-                Message::Request(Command::CaptureVisual | Command::InspectPreviousInk { .. })
-                    | Message::Response {
-                        reply: Reply::VisualCaptured(_) | Reply::PreviousInk(_),
-                        ..
-                    }
+                Message::Request(
+                    Command::CaptureVisual
+                        | Command::InspectPreviousInk { .. }
+                        | Command::ShowPending(_)
+                ) | Message::Response {
+                    reply: Reply::VisualCaptured(_) | Reply::PreviousInk(_) | Reply::PendingShown,
+                    ..
+                }
             )
         {
             return Err(ProtocolError::UnsupportedVersion);
@@ -740,6 +747,14 @@ impl Frame {
                     }
                     Command::Observe => w.u8(0),
                     Command::CaptureVisual => w.u8(6),
+                    Command::ShowPending(page) => {
+                        if page.document.as_bytes() == &[0; 16] || page.page.as_bytes() == &[0; 16]
+                        {
+                            return Err(ProtocolError::InvalidIdentity);
+                        }
+                        w.u8(16);
+                        w.page(*page);
+                    }
                     Command::InspectPreviousInk {
                         selected,
                         previous,
@@ -947,6 +962,7 @@ impl Frame {
                     Reply::DraftCleared => w.u8(14),
                     Reply::TextInserted => w.u8(15),
                     Reply::TextRemoved => w.u8(16),
+                    Reply::PendingShown => w.u8(19),
                     Reply::PreviousInk(rects) => {
                         if rects.len() > MAX_INK_RECTS {
                             return Err(ProtocolError::TooLarge);
@@ -1065,6 +1081,7 @@ impl Frame {
                 }
                 0 => Command::Observe,
                 6 if revision >= 4 => Command::CaptureVisual,
+                16 if revision >= 4 => Command::ShowPending(r.page()?),
                 15 if revision >= 4 => {
                     let selected = r.page()?;
                     let previous = r.uuid()?;
@@ -1145,6 +1162,7 @@ impl Frame {
                     14 if revision >= 4 => Reply::DraftCleared,
                     15 if revision >= 4 => Reply::TextInserted,
                     16 if revision >= 4 => Reply::TextRemoved,
+                    19 if revision >= 4 => Reply::PendingShown,
                     18 if revision >= 4 => {
                         let count = usize::from(r.u16()?);
                         if count > MAX_INK_RECTS {
@@ -1622,6 +1640,7 @@ impl Session {
             (Command::ObserveClosed, Reply::ClosedObserved) => true,
             (Command::Observe, Reply::Observed(_)) => true,
             (Command::CaptureVisual, Reply::VisualCaptured(_)) => true,
+            (Command::ShowPending(_), Reply::PendingShown) => true,
             (Command::InspectPreviousInk { region, .. }, Reply::PreviousInk(rects)) => {
                 rects.len() <= MAX_INK_RECTS
                     && rects
