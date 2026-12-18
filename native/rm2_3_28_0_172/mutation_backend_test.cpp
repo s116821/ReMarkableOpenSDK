@@ -158,6 +158,13 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
         char byte;
         const auto count = ::read(STDIN_FILENO, &byte, 1);
         if (count == 0) { app.quit(); return; }
+        if (count == 1 && byte == 'B') {
+            field->setFocus(false);
+            check(QGuiApplication::focusObject() != field, "return without a focused text field");
+            std::puts("field-unfocused");
+            std::fflush(stdout);
+            return;
+        }
         check(count == 1 && byte == 'S', "parent requests one user action after the listener is ready");
         QInputMethodEvent text;
         text.setCommitString(QStringLiteral("double that"));
@@ -172,7 +179,8 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
     std::puts("editor-ready");
     std::fflush(stdout);
     const int status = app.exec();
-    check(field->property("text").toString() == baseline, "confirmed editor removal preserved history");
+    check(field->property("text").toString() == "Title\n\nQ: double that\nA: 8\n\nA: 4",
+          "one live insertion preserved the existing history");
     auto order = config.request.expectedPages;
     order.insert(config.request.sourceIndex + 1, config.request.targetPageId);
     check(controller.calls == 1 && view.document.pages == order, "exactly one editor insertion");
@@ -338,6 +346,30 @@ void hostedEditor(const QString &root, const resident::Frame &original, int sour
     ack.operation = QByteArray(16, 45);
     ack.sequence = 10;
     check(peer.write(resident::encode(ack)) > 0 && receive(peer).kind == 3, "cannot repeat the removal");
+    check(editor.write("B", 1) == 1, "leave the editor unfocused");
+    until([&] {
+        output += editor.readAllStandardOutput();
+        return output.contains("field-unfocused");
+    }, "wait for focus to leave the field", 5000);
+    auto placement = wait;
+    placement.kind = 12;
+    placement.draft.text = "Q: double that\nA: 8\n\n";
+    const auto place = [&](int index) {
+        placement.sequence = index;
+        placement.operation = QByteArray(16, 45 + index);
+        check(peer.write(resident::encode(placement)) > 0, "send boundary edit");
+        const auto result = receive(peer);
+        check(result.requestDigest == resident::fingerprint(placement), "correlated boundary edit");
+        return result.kind;
+    };
+    placement.facts.page = original.target;
+    check(place(11) == 3, "never insert into another page");
+    placement.facts.page = original.facts.page;
+    placement.draft.after = "different history";
+    check(place(12) == 3, "preserve an incompatible live edit");
+    placement.draft.after = "A: 4";
+    check(place(13) == 15, "insert text at the selected boundary");
+    check(place(14) == 3, "the original boundary is no longer current");
     peer.disconnectFromServer();
     editor.closeWriteChannel();
     check(editor.waitForFinished(5000) && editor.exitStatus() == QProcess::NormalExit &&

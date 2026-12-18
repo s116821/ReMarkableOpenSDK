@@ -220,6 +220,19 @@ uncertain edits before offering that draft again.
 The hosted check uses a Qt Quick TextEdit and test shortcuts. It does not
 establish the field type or either keyboard's behavior on a physical tablet.
 
+#### Inserting saved text when the user returns
+
+Pin a plugin with `Command::InsertText` support. Send a journaled `TextInsertion`
+with the selected page IDs, the exact plain text on both sides of the insertion
+and the text to add. The prefix must be nonempty. The new text must be nonblank
+and at most 16,384 UTF-8 bytes, with 60,000 bytes across all three strings.
+
+The plugin checks the selected scene and live text, including unsaved edits.
+It leaves focus alone and refuses a selection or active input composition.
+`TextInserted` confirms the resulting text in the live editor. Verify the saved
+page separately before marking the answer delivered. Reconcile an uncertain
+outcome against that page before considering a new edit.
+
 ### Firmware and library measurements
 
 The November 25, 2026 readback compared the running stock UI on an RM2 with the

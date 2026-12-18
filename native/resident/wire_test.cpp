@@ -8,7 +8,8 @@ static void need(bool value) {++checks;if(!value){std::fprintf(stderr,"wire chec
 static QByteArray read(const QString &path) {QFile file(path);need(file.open(QIODevice::ReadOnly));return file.readAll();}
 int main(int argc,char **argv) {
     need(argc==2);const QString root=QString::fromLocal8Bit(argv[1]);
-    for(int index=0;index<29;++index) {
+    constexpr int vectorCount=31;
+    for(int index=0;index<vectorCount;++index) {
         const auto stem=root+'/'+QStringLiteral("%1").arg(index,2,10,QChar('0'));
         const auto bytes=read(stem+".bin");const auto expectedHash=read(stem+".sha256");
         need(bytes.size()>4);auto frame=decode(bytes.mid(4));need(bool(frame));
@@ -26,6 +27,26 @@ int main(int argc,char **argv) {
         if(index==24) {
             need(frame->draft.revision==7&&frame->draft.text.startsWith(QByteArray::fromHex("efbbbf")));
             auto bad=*frame;bad.draft.text=QByteArray(4097,'x');need(encode(bad).isEmpty());
+        }
+        if(index==29) {
+            need(frame->kind==12 && frame->facts.document==QByteArray::fromHex("0000000000000000000000000000000a"));
+            need(frame->facts.page==QByteArray::fromHex("00000000000000000000000000000002"));
+            need(frame->draft.before=="Title\n\n" && frame->draft.after=="Existing exchange" &&
+                frame->draft.text==QByteArray::fromHex("e29c93"));
+            auto bad=*frame;
+            bad.draft.before=QByteArray(43615,'b');bad.draft.after="a";bad.draft.text=QByteArray(16384,'x');
+            need(!encode(bad).isEmpty()); // Exact combined and insertion byte limits.
+            bad.draft.after+="a";need(encode(bad).isEmpty());
+            bad.draft.after.clear();bad.draft.text+="x";need(encode(bad).isEmpty());
+            bad.draft.before.clear();bad.draft.text="answer";need(encode(bad).isEmpty());
+            bad.draft.before="prefix";bad.draft.text.clear();need(encode(bad).isEmpty());
+            bad.draft.text=QByteArray::fromHex("090ac2a0");need(encode(bad).isEmpty());
+            bad.draft.text=QByteArray("x\0y",3);need(encode(bad).isEmpty());
+            bad.draft.text="answer";bad.draft.after=QByteArray::fromHex("ff");need(encode(bad).isEmpty());
+            bad.draft.after.clear();bad.facts.page=QByteArray(16,0);need(encode(bad).isEmpty());
+        }
+        if(index==30) {
+            need(frame->kind==15 && frame->requestDigest==read(root+"/29.sha256"));
         }
         for(qsizetype split=0;split<bytes.size();split+=bytes.size()>MaxFrame?65521:1) {
             Decoder decoder;auto first=decoder.feed(bytes.left(split));need(!first.error&&!first.frame&&first.consumed==split);
@@ -60,5 +81,5 @@ int main(int argc,char **argv) {
     auto visual=decode(read(root+"/22.bin").mid(4));need(bool(visual));
     need(visual->facts.order.empty()&&visual->capture.after.order.empty()&&visual->capture.procedure==2);
     visual->capture.procedure=1;need(encode(*visual).isEmpty());
-    std::printf("PASS: 23 Rust/Qt vectors, %u checks\n",checks);
+    std::printf("PASS: %d Rust/Qt vectors, %u checks\n",vectorCount,checks);
 }

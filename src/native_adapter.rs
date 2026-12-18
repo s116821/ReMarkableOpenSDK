@@ -232,6 +232,45 @@ impl std::fmt::Debug for DraftBinding {
             .finish_non_exhaustive()
     }
 }
+/// Plain text to insert between two exact strings on the selected page.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TextInsertion {
+    pub page: PageKey,
+    pub before: String,
+    pub after: String,
+    pub text: String,
+}
+impl TextInsertion {
+    fn validate(&self) -> Result<()> {
+        if self.before.is_empty()
+            || self.text.trim().is_empty()
+            || [&self.before, &self.after, &self.text]
+                .iter()
+                .any(|text| text.contains('\0'))
+        {
+            return Err(ProtocolError::Malformed);
+        }
+        if self.text.len() > 16_384
+            || self
+                .before
+                .len()
+                .saturating_add(self.after.len())
+                .saturating_add(self.text.len())
+                > 60_000
+        {
+            return Err(ProtocolError::TooLarge);
+        }
+        Ok(())
+    }
+}
+impl std::fmt::Debug for TextInsertion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextInsertion")
+            .field("page", &self.page)
+            .finish_non_exhaustive()
+    }
+}
+
 fn validate_submitted_draft(revision: u32, text: &str) -> Result<()> {
     if revision > i32::MAX as u32 || text.contains('\0') || text.trim().is_empty() {
         return Err(ProtocolError::Malformed);
@@ -266,6 +305,7 @@ pub enum Command {
     /// Read-only correspondence for the exact original present-target request.
     /// Presence/current selection cannot settle an uncertain effect.
     ReconcileSelection(SelectAdjacent),
+    InsertText(TextInsertion),
     WaitForDraft(DraftBinding),
     AcknowledgeDraft {
         draft: OperationId,
@@ -282,6 +322,7 @@ impl Command {
             self,
             Self::InsertAfter(_)
                 | Self::SelectAdjacent(_)
+                | Self::InsertText(_)
                 | Self::AcknowledgeDraft { retained: true, .. }
         )
     }
@@ -332,6 +373,8 @@ pub enum Reply {
     },
     DraftPreserved,
     DraftCleared,
+    /// Exact live edit confirmed. Disk persistence requires separate evidence.
+    TextInserted,
 }
 
 impl std::fmt::Debug for Reply {
@@ -384,6 +427,7 @@ impl std::fmt::Debug for Reply {
                 .finish_non_exhaustive(),
             Self::DraftPreserved => f.write_str("DraftPreserved"),
             Self::DraftCleared => f.write_str("DraftCleared"),
+            Self::TextInserted => f.write_str("TextInserted"),
         }
     }
 }
@@ -514,13 +558,17 @@ impl Frame {
         if revision < 4
             && matches!(
                 &self.message,
-                Message::Request(Command::WaitForDraft(_) | Command::AcknowledgeDraft { .. })
-                    | Message::Response {
-                        reply: Reply::DraftSubmitted { .. }
-                            | Reply::DraftPreserved
-                            | Reply::DraftCleared,
-                        ..
-                    }
+                Message::Request(
+                    Command::WaitForDraft(_)
+                        | Command::AcknowledgeDraft { .. }
+                        | Command::InsertText(_)
+                ) | Message::Response {
+                    reply: Reply::DraftSubmitted { .. }
+                        | Reply::DraftPreserved
+                        | Reply::DraftCleared
+                        | Reply::TextInserted,
+                    ..
+                }
             )
         {
             return Err(ProtocolError::UnsupportedVersion);
@@ -609,6 +657,14 @@ impl Frame {
                         });
                         w.facts(&value.expected);
                         w.uuid(value.target);
+                    }
+                    Command::InsertText(insertion) => {
+                        insertion.validate()?;
+                        w.u8(12);
+                        w.page(insertion.page);
+                        w.text(&insertion.before);
+                        w.text(&insertion.after);
+                        w.text(&insertion.text);
                     }
                     Command::WaitForDraft(binding) => {
                         binding.validate()?;
@@ -736,6 +792,7 @@ impl Frame {
                     }
                     Reply::DraftPreserved => w.u8(13),
                     Reply::DraftCleared => w.u8(14),
+                    Reply::TextInserted => w.u8(15),
                 }
             }
         }
@@ -822,6 +879,16 @@ impl Frame {
                         _ => return Err(ProtocolError::Malformed),
                     },
                 },
+                12 if revision >= 4 => {
+                    let insertion = TextInsertion {
+                        page: r.page()?,
+                        before: r.text(60_000)?,
+                        after: r.text(60_000)?,
+                        text: r.text(16_384)?,
+                    };
+                    insertion.validate()?;
+                    Command::InsertText(insertion)
+                }
                 0 => Command::Observe,
                 6 if revision >= 4 => Command::CaptureVisual,
                 5 if revision >= 3 => {
@@ -882,6 +949,7 @@ impl Frame {
                     }
                     13 if revision >= 4 => Reply::DraftPreserved,
                     14 if revision >= 4 => Reply::DraftCleared,
+                    15 if revision >= 4 => Reply::TextInserted,
                     0 => Reply::Observed(r.facts()?),
                     8 if revision >= 4 => {
                         let dimensions = [r.u32()?, r.u32()?];
@@ -1257,7 +1325,7 @@ impl Session {
             return Err(ProtocolError::Busy);
         }
         match &command {
-            Command::WaitForDraft(_) if self.offered_draft.is_some() => {
+            Command::WaitForDraft(_) | Command::InsertText(_) if self.offered_draft.is_some() => {
                 return Err(ProtocolError::Busy);
             }
             Command::AcknowledgeDraft { draft, .. } if self.offered_draft != Some(*draft) => {
@@ -1362,6 +1430,7 @@ impl Session {
                 current.page.document == value.expected.page.document
                     && *target_present == current.order.contains(&value.target)
             }
+            (Command::InsertText(_), Reply::TextInserted) => true,
             (Command::WaitForDraft(_), Reply::DraftSubmitted { revision, text, .. }) => {
                 validate_submitted_draft(*revision, text)?;
                 true

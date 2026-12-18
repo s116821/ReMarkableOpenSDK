@@ -46,6 +46,11 @@ using ValidatedWorkerAction = std::function<void(QObject *, const QVariant &, QO
 using ValidatedSourceAction = std::function<void(QObject *, QObject *, QObject *, const QVariant &,
     const Observation &, const std::function<bool()> &)>;
 
+// A return visit need not have keyboard focus. Expose the unique editor
+// only inside the guarded sample of the selected page.
+using ValidatedEditorAction = std::function<void(QQuickItem *, const Observation &,
+    const std::function<bool()> &)>;
+
 namespace detail {
 inline constexpr char CreationControllerClass[] = "xofm::libs::library::DocumentController";
 inline constexpr char CreationLibraryClass[] = "xofm::libs::library::Library";
@@ -325,9 +330,10 @@ public:
         // suppress the event or pump an event loop to obtain a better result.
         app->installEventFilter(&epoch);
     }
-    Observation run(QQuickItem *editor = nullptr, QObject *facade = nullptr) {
+    Observation run(QQuickItem *editor = nullptr, QObject *facade = nullptr,
+                    const ValidatedEditorAction &editorAction = {}) {
         const QPointer<QObject> libraryFacade(facade);
-        const QPointer<QQuickItem> field(editor);
+        QPointer<QQuickItem> field(editor);
         Observation r;
         const char *stage = "window";
         const auto refuse = [&] {
@@ -516,8 +522,10 @@ public:
         r.ready = !r.loading && !r.pageError && !r.documentError && r.status == active && r.pageStatus == pageReady &&
             !r.awaitingTiles && !r.pendingTiles && !r.working;
         stage = "ready";
-        if (workerAction || sourceAction) {
-            if (workerAction && sourceAction) { no("source-action-ambiguity"); return refuse(); }
+        if (workerAction || sourceAction || editorAction) {
+            if ((workerAction && sourceAction) || (editorAction && (workerAction || sourceAction || editor))) {
+                no("source-action-ambiguity"); return refuse();
+            }
             if (!joinRequested || !r.creationJoinObserved || !r.ready || !controller || !creationController || !live()) {
                 no("worker-source-unready"); return refuse();
             }
@@ -533,14 +541,28 @@ public:
             QString checkedId;
             if (!actualId.isValid() || actualId.metaType().flags().testFlag(QMetaType::IsPointer) ||
                 !id(document, checkedId) || checkedId != r.documentId || !relationship() || !live()) return refuse();
+            if (editorAction) {
+                // Reuse the bounded, watched visual census. Do not walk a fresh
+                // subtree after proving which page is selected.
+                for (const auto &node : nodes) {
+                    auto *item = node.p.data();
+                    if (!item || !current || !item->inherits("QQuickTextEdit") ||
+                        !current->isAncestorOf(item) || !item->isVisible() || !item->isEnabled()) continue;
+                    if (field) { no("editor-ambiguous"); return refuse(); }
+                    field = item;
+                }
+            }
             const auto ownsField = [&] {
-                return !editor || (field && current && current->isAncestorOf(field) &&
-                    window && window->activeFocusItem() == field && QGuiApplication::focusObject() == field);
+                if (!editor && !editorAction) return true;
+                return field && current && window && current->isAncestorOf(field) &&
+                    field->window() == window && field->isVisible() && field->isEnabled() &&
+                    (editorAction || (window->activeFocusItem() == field && QGuiApplication::focusObject() == field));
             };
             if (!ownsField()) { no("editor-outside-scene"); return refuse(); }
             const std::function<bool()> guarded = [&] { return live() && ownsField(); };
             try {
                 if (workerAction) workerAction(creationController, actualId, worker, r, guarded);
+                else if (editorAction) editorAction(field, r, guarded);
                 else sourceAction(reader, document, creationController, actualId, r, guarded);
             }
             catch (...) { Observation failed; failed.refusal = workerAction ? QStringLiteral("worker-action-exception") : QStringLiteral("source-action-exception"); return failed; }
@@ -572,7 +594,8 @@ inline Observation observeWithCreationController(QQuickWindow *window, QObject *
 // imported singleton may initialize it; this never creates a separate engine.
 inline Observation observeCreationJoin(QQuickWindow *window,
         const std::function<bool()> &permit = [] { return true; }, int budgetMs = 1000,
-        ValidatedWorkerAction action = {}, ValidatedSourceAction source = {}, QQuickItem *editor = nullptr) {
+        ValidatedWorkerAction action = {}, ValidatedSourceAction source = {}, QQuickItem *editor = nullptr,
+        const ValidatedEditorAction &editorAction = {}) {
     const QPointer<QQuickItem> field(editor);
     const auto refuse = [](const char *reason) { Observation r; r.refusal = QString::fromLatin1(reason); return r; };
     if (detail::entry.busy) { detail::entry.reentered = true; return refuse("sample-reentered"); }
@@ -617,7 +640,8 @@ inline Observation observeCreationJoin(QQuickWindow *window,
         const int remaining = budgetMs - int(elapsed.elapsed());
         if (remaining <= 0) return refuse("deadline");
         if (editor && !field) return refuse("editor-destroyed");
-        return detail::Sample(w, permit, remaining, controller, true, std::move(action), std::move(source)).run(field, facade);
+        return detail::Sample(w, permit, remaining, controller, true, std::move(action), std::move(source))
+            .run(field, facade, editorAction);
     }();
     // Include component/helper unwind in this mode's original cooperative cap.
     if (elapsed.elapsed() >= budgetMs) {

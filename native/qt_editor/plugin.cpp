@@ -10,6 +10,11 @@
 
 namespace remarkable::resident {
 namespace {
+QString utf8(const QByteArray &bytes) {
+    QStringDecoder decode(QStringDecoder::Utf8, QStringDecoder::Flag::ConvertInitialBom);
+    return decode(bytes);
+}
+
 // Owned by one authenticated connection. No field is queried for draft text
 // until the configured action reaches the selected scene.
 class SelectedDraft final : public QObject, public std::enable_shared_from_this<SelectedDraft> {
@@ -42,10 +47,6 @@ class SelectedDraft final : public QObject, public std::enable_shared_from_this<
         const auto &facts = wait_->request().facts;
         return QUuid(sample.documentId).toRfc4122() == facts.document &&
                QUuid(sample.pageId).toRfc4122() == facts.page;
-    }
-    static QString utf8(const QByteArray &bytes) {
-        QStringDecoder decode(QStringDecoder::Utf8, QStringDecoder::Flag::ConvertInitialBom);
-        return decode(bytes);
     }
     void focusChanged() {
         if (expired_ || !endpoint_ || !issued_.isEmpty() || !window_ || !endpoint_->waitingFor(wait_)) return;
@@ -160,6 +161,17 @@ public:
     }
 };
 
+bool matchesText(const QPointer<QQuickItem> &field, const QString &expected) {
+    if (!field || field->property("readOnly") != QVariant(false)) return false;
+    if (!field || field->property("inputMethodComposing") != QVariant(false)) return false;
+    bool valid = false;
+    const int format = field->property("textFormat").toInt(&valid);
+    if (!field || !valid || format != Qt::PlainText) return false;
+    const auto start = field->property("selectionStart");
+    if (!field || !start.isValid() || start != field->property("selectionEnd")) return false;
+    return field && field->property("text").toString() == expected;
+}
+
 class EditorSession final : public QObject {
     std::unique_ptr<Activation> admission_;
     Endpoint endpoint_;
@@ -170,6 +182,55 @@ class EditorSession final : public QObject {
     static QByteArray boundary(const Frame &frame) {
         return QCryptographicHash::hash(frame.facts.document + frame.facts.page + frame.draft.before +
                                         '\0' + frame.draft.after, QCryptographicHash::Sha256);
+    }
+
+    void insertText(const Endpoint::Lease &lease) {
+        const auto &request = lease->request();
+        const auto &draft = request.draft;
+        const QString before = utf8(draft.before);
+        const QString after = utf8(draft.after);
+        const QString text = utf8(draft.text);
+        QPointer<QQuickWindow> window = qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow());
+        QPointer<EditorSession> self(this);
+        const auto live = [&] {
+            return self && window && self->endpoint_.admits(lease);
+        };
+        QPointer<QQuickItem> edited;
+        bool attempted = false;
+        const auto visit = [&](bool verify) {
+            bool matched = false;
+            const auto result = reader_selected::observeCreationJoin(window, live,
+                reader_selected::MaxObservationMs, {}, {}, nullptr,
+                [&](QQuickItem *item, const reader_selected::Observation &page,
+                    const std::function<bool()> &guard) {
+                    if (QUuid(page.documentId).toRfc4122() != request.facts.document ||
+                        QUuid(page.pageId).toRfc4122() != request.facts.page || !guard()) return;
+                    const QPointer<QQuickItem> field(item);
+                    if (verify) {
+                        matched = field == edited && matchesText(field, before + text + after) && guard();
+                        return;
+                    }
+                    if (!matchesText(field, before + after) || !guard() || !field) return;
+                    edited = field;
+                    attempted = true;
+                    matched = QMetaObject::invokeMethod(field, "insert", Qt::DirectConnection,
+                                                        Q_ARG(int, int(before.size())), Q_ARG(QString, text));
+                });
+            return matched && result.observed;
+        };
+        // An edit invalidates the original sample. Verify through a new join.
+        const bool confirmed = live() && visit(false) && live() && visit(true);
+        if (!self) return;
+        Frame reply;
+        if (confirmed) reply.kind = 15;
+        else if (attempted) {
+            unresolvedDrafts_.insert(boundary(request));
+            reply.kind = 4;
+        } else {
+            reply.kind = 3;
+            reply.rejection = 2;
+        }
+        endpoint_.finish(lease, std::move(reply));
     }
 
     void dispatch(Endpoint::Lease lease) {
@@ -185,12 +246,13 @@ class EditorSession final : public QObject {
         const auto allowed = [host = QPointer<EditorSession>(this)] {
             return host && !QCoreApplication::closingDown();
         };
-        if (lease->request().kind == 10) {
+        if (lease->request().kind == 10 || lease->request().kind == 12) {
             if (edit_ && edit_->unresolved()) return reject(4, "unresolved-edit");
             auto *owner = endpoint_.connectionOwner(lease);
             if (!owner || (draft_ && draft_->pending())) return reject(4, "pending-draft");
             const auto &request = lease->request();
             if (unresolvedDrafts_.contains(boundary(request))) return reject(4, "retained-draft");
+            if (request.kind == 12) return insertText(lease);
             auto binding = std::make_shared<SelectedDraft>(endpoint_, lease, owner);
             if (!binding->start()) return reject(3, "draft-page");
             draft_ = std::move(binding);
