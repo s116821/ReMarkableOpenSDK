@@ -187,17 +187,20 @@ void focusedEditor() {
     };
     constexpr quint32 returnScan = 28, otherScan = 96;
     positionDraft(draft);
+    // TextEdit.text can normalize the non-breaking space. Compare the
+    // display to itself and the published draft to the exact input below.
+    const auto displayed = value();
     physicalKey(QEvent::KeyPress, returnScan);
     physicalKey(QEvent::KeyRelease, returnScan, true);
     physicalKey(QEvent::KeyPress, returnScan, true);
-    check(!physicalSubmits && value() == before + draft + after,
-          "holding and repeating a physical Submit keeps the exact draft and sends nothing");
+    check(!physicalSubmits, "holding and repeating a physical Submit sends nothing");
+    check(value() == displayed, "holding and repeating a physical Submit leaves the field intact");
     physicalKey(QEvent::KeyRelease, otherScan);
-    check(!physicalSubmits && value() == before + draft + after,
+    check(!physicalSubmits && value() == displayed,
           "another physical key release cannot publish a draft");
     physicalKey(QEvent::KeyRelease, returnScan);
     physicalKey(QEvent::KeyRelease, returnScan);
-    check(physicalSubmits == 1 && physicalDraft.text == draft && value() == before + draft + after,
+    check(physicalSubmits == 1 && physicalDraft.text == draft && value() == displayed,
           "matching physical release publishes the exact draft once");
     check(physicalEditor.acknowledge(physicalDraft.operation, true) == Editor::Result::Cleared &&
           value() == before + after, "the physical submission uses the ordinary clear");
