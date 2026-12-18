@@ -374,6 +374,8 @@ pub enum Command {
     /// Remove exactly this span from the live field. The caller owns edit eligibility.
     RemoveText(TextSpan),
     WaitForDraft(DraftBinding),
+    /// Wait for an ordinary draft with optional temporary editor progress.
+    WaitForDraftWithProgress(DraftBinding),
     /// Also accept an edit to one known span in `binding.after`.
     /// The half-open UTF-8 byte range must leave an unchanged prefix in the suffix.
     WaitForDraftOrReplacement {
@@ -677,6 +679,7 @@ impl Frame {
                 &self.message,
                 Message::Request(
                     Command::WaitForDraft(_)
+                        | Command::WaitForDraftWithProgress(_)
                         | Command::WaitForDraftOrReplacement { .. }
                         | Command::AcknowledgeDraft { .. }
                         | Command::InsertText(_)
@@ -813,13 +816,18 @@ impl Frame {
                         w.text(&span.text);
                     }
                     Command::WaitForDraft(binding)
+                    | Command::WaitForDraftWithProgress(binding)
                     | Command::WaitForDraftOrReplacement { binding, .. } => {
                         binding.validate()?;
                         let replacement = match command {
                             Command::WaitForDraftOrReplacement { span, .. } => Some(span),
                             _ => None,
                         };
-                        w.u8(if replacement.is_some() { 14 } else { 10 });
+                        w.u8(match command {
+                            Command::WaitForDraftWithProgress(_) => 17,
+                            Command::WaitForDraftOrReplacement { .. } => 14,
+                            _ => 10,
+                        });
                         w.page(binding.page);
                         w.u32(binding.key_combination);
                         w.text(&binding.commit);
@@ -1040,7 +1048,7 @@ impl Frame {
                 9 if revision >= 4 => Command::ReopenFixture(r.facts()?),
                 #[cfg(feature = "development-native-close")]
                 8 if revision >= 4 => Command::ObserveClosed,
-                kind @ (10 | 14) if revision >= 4 => {
+                kind @ (10 | 14 | 17) if revision >= 4 => {
                     let binding = DraftBinding {
                         page: r.page()?,
                         key_combination: r.u32()?,
@@ -1049,12 +1057,14 @@ impl Frame {
                         after: r.text(60_000)?,
                     };
                     binding.validate()?;
-                    if kind == 14 {
-                        let span = r.u16()?..r.u16()?;
-                        binding.replaced_text(&span)?;
-                        Command::WaitForDraftOrReplacement { binding, span }
-                    } else {
-                        Command::WaitForDraft(binding)
+                    match kind {
+                        14 => {
+                            let span = r.u16()?..r.u16()?;
+                            binding.replaced_text(&span)?;
+                            Command::WaitForDraftOrReplacement { binding, span }
+                        }
+                        17 => Command::WaitForDraftWithProgress(binding),
+                        _ => Command::WaitForDraft(binding),
                     }
                 }
                 11 if revision >= 4 => Command::AcknowledgeDraft {
@@ -1569,6 +1579,7 @@ impl Session {
         }
         match &command {
             Command::WaitForDraft(_)
+            | Command::WaitForDraftWithProgress(_)
             | Command::WaitForDraftOrReplacement { .. }
             | Command::InsertText(_)
             | Command::RemoveText(_)
@@ -1599,7 +1610,9 @@ impl Session {
             matches!(
                 &frame.message,
                 Message::Request(
-                    Command::WaitForDraft(_) | Command::WaitForDraftOrReplacement { .. }
+                    Command::WaitForDraft(_)
+                        | Command::WaitForDraftWithProgress(_)
+                        | Command::WaitForDraftOrReplacement { .. }
                 )
             )
         })
@@ -1693,7 +1706,9 @@ impl Session {
             (Command::InsertText(_), Reply::TextInserted)
             | (Command::RemoveText(_), Reply::TextRemoved) => true,
             (
-                Command::WaitForDraft(_) | Command::WaitForDraftOrReplacement { .. },
+                Command::WaitForDraft(_)
+                | Command::WaitForDraftWithProgress(_)
+                | Command::WaitForDraftOrReplacement { .. },
                 Reply::DraftSubmitted { revision, text, .. },
             ) => {
                 validate_submitted_draft(*revision, text)?;
@@ -1710,6 +1725,7 @@ impl Session {
             | (Command::AcknowledgeDraft { retained: true, .. }, Reply::DraftCleared) => true,
             (
                 Command::WaitForDraft(_)
+                | Command::WaitForDraftWithProgress(_)
                 | Command::WaitForDraftOrReplacement { .. }
                 | Command::AcknowledgeDraft {
                     retained: false, ..

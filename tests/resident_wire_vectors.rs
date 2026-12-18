@@ -174,6 +174,21 @@ fn export_vectors() -> Result<(), Box<dyn std::error::Error>> {
         ..visual_request
     });
     let draft = OperationId(id(36));
+    let binding = DraftBinding {
+        page: PageKey {
+            document: id(10),
+            page: id(2),
+        },
+        key_combination: 0x05000004,
+        commit: "\n".into(),
+        before: "Title\n\n".into(),
+        after: "Q: 24 / 6\nA: 4".into(),
+    };
+    let submitted = Reply::DraftSubmitted {
+        draft,
+        revision: 7,
+        text: "\u{feff}double 🙂\n".into(),
+    };
     let span = TextSpan {
         page: PageKey {
             document: id(10),
@@ -184,23 +199,7 @@ fn export_vectors() -> Result<(), Box<dyn std::error::Error>> {
         text: "✓".into(),
     };
     for (command, reply) in [
-        (
-            Command::WaitForDraft(DraftBinding {
-                page: PageKey {
-                    document: id(10),
-                    page: id(2),
-                },
-                key_combination: 0x05000004,
-                commit: "\n".into(),
-                before: "Title\n\n".into(),
-                after: "Q: 24 / 6\nA: 4".into(),
-            }),
-            Reply::DraftSubmitted {
-                draft,
-                revision: 7,
-                text: "\u{feff}double 🙂\n".into(),
-            },
-        ),
+        (Command::WaitForDraft(binding.clone()), submitted.clone()),
         (
             Command::AcknowledgeDraft {
                 draft,
@@ -238,6 +237,7 @@ fn export_vectors() -> Result<(), Box<dyn std::error::Error>> {
                 text: "caffè ☕".into(),
             },
         ),
+        (Command::WaitForDraftWithProgress(binding), submitted),
     ] {
         let request = Frame {
             scope: frames[1].scope.clone(),
@@ -254,6 +254,13 @@ fn export_vectors() -> Result<(), Box<dyn std::error::Error>> {
             ..request
         });
     }
+    let mut opted_in = frames[35].encode().unwrap();
+    let plain = frames[23].encode().unwrap();
+    assert_eq!(opted_in[207], 17);
+    assert_eq!(plain[207], 10);
+    assert_eq!(opted_in[208..], plain[208..]);
+    opted_in[8..10].copy_from_slice(&3u16.to_be_bytes());
+    assert!(HistoricalFrame::decode(&opted_in).is_err());
     for (index, frame) in frames.iter().enumerate() {
         let bytes = frame.encode().unwrap();
         assert_eq!(Frame::decode(&bytes[4..]).unwrap(), *frame);

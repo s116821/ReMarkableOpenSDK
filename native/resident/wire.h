@@ -175,7 +175,7 @@ inline std::optional<Frame> decode(const QByteArray &payload) {
        (f.message==0?f.server!=QByteArray(16,0):!validId(f.server)))return {};
     if(f.message==2) {
         f.kind=r.number<quint8>();
-        if(f.kind==10||f.kind==14) {
+        if(f.kind==10||f.kind==14||f.kind==17) {
             f.facts.document=r.id();
             f.facts.page=r.id();
             f.draft.key=r.number<quint32>();
@@ -300,7 +300,7 @@ inline QByteArray encode(const Frame &f) {
     w.bytes+=f.client;w.bytes+=f.server;w.number<quint64>(f.sequence);w.bytes+=f.operation;w.number<quint8>(f.message);
     if(f.message==2) {
         w.number<quint8>(f.kind);
-        if(f.kind==10||f.kind==14) {
+        if(f.kind==10||f.kind==14||f.kind==17) {
             const auto &d=f.draft;
             if(!validId(f.facts.document)||!validId(f.facts.page)||
                d.commit.size()>detail::MaxDraftCommit||d.before.size()>detail::MaxDraftContext||

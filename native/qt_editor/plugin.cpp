@@ -31,6 +31,7 @@ class SelectedDraft final : public QObject, public std::enable_shared_from_this<
     QPointer<QQuickWindow> window_;
     QPointer<QQuickItem> field_;
     std::shared_ptr<FocusedSubmission> listener_;
+    std::function<void()> endPresentation_;
     Id issued_;
     bool expired_ = false;
 
@@ -80,6 +81,7 @@ class SelectedDraft final : public QObject, public std::enable_shared_from_this<
             result.draft.text = draft.text.toUtf8();
             if (draft.replacement) expired_ = true;
             else issued_ = result.draft.id;
+            if (endPresentation_) endPresentation_();
             if (!endpoint_->submitDraft(wait_, std::move(result))) expired_ = true;
         };
         auto scoped = [owner = weak_from_this(), item](const FocusedSubmission::Action &action) {
@@ -104,6 +106,7 @@ private slots:
         if (expired_) return;
         expired_ = true;
         if (endpoint_ && endpoint_->waitingFor(wait_)) {
+            if (endPresentation_) endPresentation_();
             Frame refusal;
             refusal.kind = 3;
             refusal.rejection = 3;
@@ -112,9 +115,11 @@ private slots:
     }
 
 public:
-    SelectedDraft(Endpoint &endpoint, Endpoint::Lease lease, QObject *parent)
+    SelectedDraft(Endpoint &endpoint, Endpoint::Lease lease, QObject *parent,
+                  std::function<void()> endPresentation = {})
         : endpoint_(&endpoint), wait_(std::move(lease)),
-          window_(qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow())) {
+          window_(qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow())),
+          endPresentation_(std::move(endPresentation)) {
         connect(parent, &QObject::destroyed, this, &SelectedDraft::expire);
     }
 
@@ -334,11 +339,21 @@ class EditorSession final : public QObject {
     std::shared_ptr<SelectedDraft> draft_;
     QPointer<PendingLabel> pendingLabel_;
 
+    void retirePending() {
+        if (!pendingLabel_) return;
+        pendingLabel_->retire();
+        pendingLabel_.clear();
+    }
+
     bool showPending(const Endpoint::Lease &lease, const char *&stage) {
         const QPointer<EditorSession> self(this);
         const QPointer<QQuickWindow> window = qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow());
         const QPointer<QObject> peer = endpoint_.connectionOwner(lease);
-        const auto live = [&] { return self && window && peer && self->endpoint_.admits(lease); };
+        const bool waiting = lease->request().kind == 17;
+        const auto live = [&] {
+            return self && window && peer &&
+                (waiting ? self->endpoint_.waitingFor(lease) : self->endpoint_.admits(lease));
+        };
         if (!live()) return false;
         const auto &target = lease->request().facts;
         const auto sample = reader_selected::observeCreationJoin(window, live,
@@ -424,10 +439,7 @@ class EditorSession final : public QObject {
     }
 
     void dispatch(Endpoint::Lease lease) {
-        if (pendingLabel_) {
-            pendingLabel_->retire();
-            pendingLabel_.clear();
-        }
+        retirePending();
         const auto reject = [&](quint8 reason, const char *stage) {
             Frame reply;
             reply.kind = 3;
@@ -465,16 +477,31 @@ class EditorSession final : public QObject {
             reply.inkLines = std::move(*lines);
             endpoint_.finish(lease, std::move(reply));
         } else if (lease->request().kind == 10 || lease->request().kind == 12 ||
-            lease->request().kind == 13 || lease->request().kind == 14) {
+            lease->request().kind == 13 || lease->request().kind == 14 || lease->request().kind == 17) {
             if (edit_ && edit_->unresolved()) return reject(4, "unresolved-edit");
             auto *owner = endpoint_.connectionOwner(lease);
             if (!owner || (draft_ && draft_->pending())) return reject(4, "pending-draft");
             const auto &request = lease->request();
             if (unresolvedDrafts_.contains(boundary(request))) return reject(4, "retained-draft");
             if (request.kind == 12 || request.kind == 13) return editText(lease);
-            auto binding = std::make_shared<SelectedDraft>(endpoint_, lease, owner);
+            const bool withProgress = request.kind == 17;
+            QPointer<EditorSession> self(this);
+            std::function<void()> endPresentation;
+            if (withProgress) endPresentation = [self] { if (self) self->retirePending(); };
+            auto binding = std::make_shared<SelectedDraft>(endpoint_, lease, owner, std::move(endPresentation));
             if (!binding->start()) return reject(3, "draft-page");
             draft_ = std::move(binding);
+            if (withProgress) {
+                const char *stage = "pending-selection";
+                bool shown = false;
+                // Presentation is optional after the listener owns the request.
+                try { shown = showPending(lease, stage); }
+                catch (...) { stage = "pending-exception"; }
+                if (self && !shown) {
+                    self->retirePending();
+                    reportEditorRefusal(stage);
+                }
+            }
         } else if (lease->request().kind == 11) {
             if (!draft_ || !draft_->owns(lease)) return reject(3, "draft-operation");
             const auto binding = std::move(draft_);
