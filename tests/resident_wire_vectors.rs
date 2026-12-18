@@ -206,6 +206,18 @@ fn export_vectors() -> Result<(), Box<dyn std::error::Error>> {
             },
             Reply::DraftPreserved,
         ),
+        (
+            Command::InsertText(TextInsertion {
+                page: PageKey {
+                    document: id(10),
+                    page: id(2),
+                },
+                before: "Title\n\n".into(),
+                after: "Existing exchange".into(),
+                text: "✓".into(),
+            }),
+            Reply::TextInserted,
+        ),
     ] {
         let request = Frame {
             scope: frames[1].scope.clone(),
