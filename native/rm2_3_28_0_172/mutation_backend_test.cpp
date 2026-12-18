@@ -224,7 +224,7 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
     const auto pendingLabels = [&] {
         QList<QQuickItem *> matching;
         for (auto *item : field->childItems()) {
-            if (item->isVisible() && item->objectName() == QStringLiteral("readerPendingLabel"))
+            if (item->objectName() == QStringLiteral("readerPendingLabel"))
                 matching.append(item);
         }
         return matching;
@@ -283,7 +283,11 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
             std::fflush(stdout);
             return;
         }
-        if (count == 1 && (byte == 'N' || byte == 'D')) {
+        if (count == 1 && (byte == 'N' || byte == 'D' || byte == 'L')) {
+            if (byte == 'L') {
+                view.current->setPageId(previousPage);
+                view.current->setPageId(config.request.sourcePageId);
+            }
             if (byte == 'D') {
                 until([&] { return pendingLabels().isEmpty(); }, "disconnect detaches pending label");
             }
@@ -608,6 +612,8 @@ void hostedEditor(const QString &root, const resident::Frame &original, int sour
     check(observed.kind == 0 && sameFacts(observed.facts, expected), "the next request preserves page selection");
     inspectEditor('N', "pending-label-absent\n");
     check(showPending(original.facts.page, 31) == 19, "attach pending feedback for another request");
+    inspectEditor('L', "pending-label-absent\n");
+    check(showPending(original.facts.page, 32) == 19, "a return visit needs an explicit request");
     inspectEditor('V', "pending-label-visible\n");
     peer.disconnectFromServer();
     inspectEditor('D', "pending-label-absent\n");

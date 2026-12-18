@@ -249,7 +249,11 @@ class PendingLabel final : public QQuickPaintedItem {
 
 public slots:
     void retire() {
+        if (retired_) return;
+        retired_ = true;
         setVisible(false);
+        // The next request may inspect the same scene before deferred deletion.
+        setParentItem(nullptr);
         deleteLater();
     }
 
@@ -290,14 +294,17 @@ public:
         for (auto *item : {selected.reader, selected.device, selected.scene, field}) {
             connect(item, &QObject::destroyed, this, &PendingLabel::retire);
             connect(item, &QQuickItem::visibleChanged, this, &PendingLabel::retire);
+            connect(item, &QQuickItem::enabledChanged, this, &PendingLabel::retire);
             connect(item, &QQuickItem::parentChanged, this, &PendingLabel::retire);
             connect(item, &QQuickItem::windowChanged, this, &PendingLabel::retire);
         }
         if (!watch(selected.reader, "currentPageId") || !watch(selected.reader, "document") ||
             !watch(selected.device, "sceneView") || !watch(selected.scene, "pageId") ||
-            !watch(field, "text")) return false;
+            !watch(field, "text") || !watch(field, "font")) return false;
         connect(field, &QQuickItem::widthChanged, this, &PendingLabel::retire);
         connect(window, &QWindow::activeChanged, this, &PendingLabel::retire);
+        connect(window, &QWindow::widthChanged, this, &PendingLabel::retire);
+        connect(window, &QWindow::heightChanged, this, &PendingLabel::retire);
         connect(peer, &QObject::destroyed, this, &PendingLabel::retire);
         if (auto *socket = qobject_cast<QLocalSocket *>(peer))
             connect(socket, &QLocalSocket::disconnected, this, &PendingLabel::retire);
@@ -308,6 +315,9 @@ public:
         setSize(slot.size());
         return guard();
     }
+
+private:
+    bool retired_ = false;
 };
 
 class EditorSession final : public QObject {
@@ -335,7 +345,7 @@ class EditorSession final : public QObject {
                 // Parenting changes the observed scene. Do it only after the final guard.
                 QPointer<QQuickItem> field(selected.field);
                 pendingLabel_ = label.release();
-                pendingLabel_->setParent(field);
+                pendingLabel_->setParent(peer);
                 if (self && field && pendingLabel_) pendingLabel_->setParentItem(field);
             });
         return sample.observed && live() && pendingLabel_ && pendingLabel_->isVisible();

@@ -274,6 +274,9 @@ confirm a physical screen refresh. No text, cursor movement, undo step or
 ink is added. A change to the page, field text or connection removes the
 label. The next request on the same connection also removes it. Release
 the connection when the wait ends, including on failure or cancellation.
+The existing 30-second idle timeout can also close the connection during
+a long model request. Reconnect before delivering the answer. Visibility
+and space beside the heading are checked at attachment.
 
 Use matching protocol v4 builds with command 16 and reply 19. Older
 plugins can refuse or disconnect. A missing label should never prevent
