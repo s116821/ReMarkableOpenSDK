@@ -353,15 +353,25 @@ fn previous_ink_refuses_invalid_rectangles_pages_and_counts() {
 
 #[test]
 fn only_the_issuing_session_can_acknowledge_its_pending_draft_once() {
-    let mut client = session();
-    let wait = Command::WaitForDraft(DraftBinding {
+    let binding = DraftBinding {
         page: facts().page(),
         key_combination: 0,
         commit: "\n".into(),
         before: "Title\n\n".into(),
         after: "A: 4".into(),
-    });
-    let request = client.begin(OperationId(id(91)), wait).unwrap();
+    };
+    for wait in [
+        Command::WaitForDraft(binding.clone()),
+        Command::WaitForDraftWithProgress(binding),
+    ] {
+        check_wait_acknowledgement(wait);
+    }
+}
+
+fn check_wait_acknowledgement(wait: Command) {
+    let mut client = session();
+    assert!(!wait.is_effectful());
+    let request = client.begin(OperationId(id(91)), wait.clone()).unwrap();
     let draft = OperationId(id(92));
     let submitted = Reply::DraftSubmitted {
         draft,
@@ -369,10 +379,25 @@ fn only_the_issuing_session_can_acknowledge_its_pending_draft_once() {
         text: "double that".into(),
     };
     assert!(!format!("{submitted:?}").contains("double that"));
+    for wrong in [
+        Reply::PendingShown,
+        Reply::Indeterminate,
+        Reply::ReplacementSubmitted {
+            submission: draft,
+            revision: 5,
+            text: "double that".into(),
+        },
+    ] {
+        assert_eq!(
+            client.complete(&response(&request, wrong)),
+            Err(ProtocolError::WrongResponse)
+        );
+    }
     client.complete(&response(&request, submitted)).unwrap();
     for edit in [
         Command::InsertText(text_insertion()),
         Command::RemoveText(text_insertion()),
+        wait,
     ] {
         assert_eq!(
             client.prepare(OperationId(id(95)), edit),

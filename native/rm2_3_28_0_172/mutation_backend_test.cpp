@@ -215,10 +215,14 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
     };
 
     const QString replacementText = QStringLiteral("Title\n\nQ: triple that\nA: 8\n\nA: 4");
-    const QString headedText = QStringLiteral("ReMarkableBuddies\n\nQ: triple that\nA: 8\n\nA: 4");
+    const QString heading = QStringLiteral("ReMarkableBuddies\n\n");
+    const QString history = QStringLiteral("Q: triple that\nA: 8\n\nA: 4");
+    const QString headedText = heading + history;
+    QString expectedText = headedText;
+    int expectedCaret = 7;
     const auto checkHeadedEditor = [&] {
-        check(field->property("text").toString() == headedText &&
-              field->property("cursorPosition").toInt() == 7 &&
+        check(field->property("text").toString() == expectedText &&
+              field->property("cursorPosition").toInt() == expectedCaret &&
               QGuiApplication::focusObject() == field, "pending label preserves editor text, caret and focus");
     };
     const auto pendingLabels = [&] {
@@ -280,6 +284,37 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
                   "the pending label is a visible, noninteractive painted item");
             checkHeadedEditor();
             std::puts("pending-label-visible");
+            std::fflush(stdout);
+            return;
+        }
+        if (count == 1 && (byte == 'W' || byte == 'X')) {
+            check(field->property("text").toString() == headedText, "preceding draft was cleared");
+            field->setWidth(byte == 'W' ? 360 : 1);
+            const QString draft = QStringLiteral("next question");
+            expectedText = heading + draft + history;
+            expectedCaret = int(heading.size() + draft.size());
+            field->setProperty("text", expectedText);
+            field->setProperty("cursorPosition", expectedCaret);
+            std::puts("pending-draft-ready");
+            std::fflush(stdout);
+            return;
+        }
+        if (count == 1 && byte == 'T') {
+            checkHeadedEditor();
+            QKeyEvent send(QEvent::KeyPress, Qt::Key_Return, Qt::ControlModifier);
+            QCoreApplication::sendEvent(&view.window, &send);
+            checkHeadedEditor();
+            check(pendingLabels().isEmpty(), "Submit retires the label without editing the field");
+            std::puts("pending-draft-submitted");
+            std::fflush(stdout);
+            return;
+        }
+        if (count == 1 && byte == 'C') {
+            expectedText = headedText;
+            expectedCaret = int(heading.size());
+            field->setWidth(360);
+            checkHeadedEditor();
+            std::puts("pending-draft-cleared");
             std::fflush(stdout);
             return;
         }
@@ -618,6 +653,50 @@ void hostedEditor(const QString &root, const resident::Frame &original, int sour
     check(showPending(original.facts.page, 31) == 19, "attach pending feedback for another request");
     inspectEditor('L', "pending-label-absent\n");
     check(showPending(original.facts.page, 32) == 19, "a return visit needs an explicit request");
+    inspectEditor('V', "pending-label-visible\n");
+
+    auto pendingWait = wait;
+    pendingWait.kind = 17;
+    pendingWait.draft = {};
+    pendingWait.draft.before = "ReMarkableBuddies\n\n";
+    pendingWait.draft.after = "Q: triple that\nA: 8\n\nA: 4";
+    pendingWait.draft.key = QKeyCombination(Qt::ControlModifier, Qt::Key_Return).toCombined();
+    pendingWait.sequence = 32;
+    const auto armPendingWait = [&] {
+        ++pendingWait.sequence;
+        pendingWait.operation = QByteArray(16, char(50 + pendingWait.sequence));
+        output.clear();
+        check(peer.write(resident::encode(pendingWait)) > 0, "send a draft wait with progress");
+        until([&] {
+            output += editor.readAllStandardOutput();
+            if (editor.state() == QProcess::NotRunning || peer.bytesAvailable() ||
+                peer.state() != QLocalSocket::ConnectedState)
+                qFatal("progress wait gave a reply before Submit: %s", output.constData());
+            return output.contains("Buddy editor accepted the page subscription (field attached)");
+        }, "arm the pending draft wait", 5000);
+    };
+    for (const bool roomy : {true, false}) {
+        inspectEditor(roomy ? 'W' : 'X', "pending-draft-ready\n");
+        armPendingWait();
+        inspectEditor(roomy ? 'V' : 'N', roomy ? "pending-label-visible\n" : "pending-label-absent\n");
+        check(!peer.bytesAvailable(), "presentation issues no intermediate response");
+        inspectEditor('T', "pending-draft-submitted\n");
+        const auto draft = receive(peer);
+        check(draft.kind == 12 && draft.sequence == pendingWait.sequence &&
+              draft.operation == pendingWait.operation && draft.draft.text == "next question" &&
+              resident::validId(draft.draft.id) && draft.requestDigest == resident::fingerprint(pendingWait),
+              "Submit yields one correlated draft regardless of presentation");
+        auto receipt = ack;
+        receipt.sequence = ++pendingWait.sequence;
+        receipt.operation = QByteArray(16, char(50 + receipt.sequence));
+        receipt.draft.id = draft.draft.id;
+        check(peer.write(resident::encode(receipt)) > 0, "acknowledge the retained draft as usual");
+        const auto clearedDraft = receive(peer);
+        check(clearedDraft.kind == 14 && clearedDraft.requestDigest == resident::fingerprint(receipt),
+              "progress wait preserves the usual acknowledgement");
+        inspectEditor('C', "pending-draft-cleared\n");
+    }
+    armPendingWait();
     inspectEditor('V', "pending-label-visible\n");
     peer.disconnectFromServer();
     inspectEditor('D', "pending-label-absent\n");

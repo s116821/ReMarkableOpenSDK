@@ -263,7 +263,14 @@ the same span at the unchanged boundary.
 
 #### Showing progress beside a heading
 
-After presenting a question, call `Client::try_show_pending` on the
+If a matching editor should also listen for the next Submit, use
+`Client::start_wait_for_draft_with_progress` in place of the ordinary draft
+wait. The editor arms the listener before offering **Working…**. The
+connection carries just the draft or refusal, with the usual acknowledgement
+for a submitted draft. A narrow field can omit the label and still accept
+Submit. On an editor without this command, use the ordinary draft wait.
+
+For display alone, call `Client::try_show_pending` on the
 existing editor connection. This makes one nonblocking write and leaves
 the response unread. Success means the request was queued. Reserve the
 connection for this label until it closes. Use only a page already identified by the

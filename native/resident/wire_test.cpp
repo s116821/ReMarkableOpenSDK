@@ -8,7 +8,7 @@ static void need(bool value) {++checks;if(!value){std::fprintf(stderr,"wire chec
 static QByteArray read(const QString &path) {QFile file(path);need(file.open(QIODevice::ReadOnly));return file.readAll();}
 int main(int argc,char **argv) {
     need(argc==2);const QString root=QString::fromLocal8Bit(argv[1]);
-    constexpr int vectorCount=35;
+    constexpr int vectorCount=37;
     for(int index=0;index<vectorCount;++index) {
         const auto stem=root+'/'+QStringLiteral("%1").arg(index,2,10,QChar('0'));
         const auto bytes=read(stem+".bin");const auto expectedHash=read(stem+".sha256");
@@ -75,6 +75,19 @@ int main(int argc,char **argv) {
             need(frame->kind==17 && frame->requestDigest==read(root+"/33.sha256"));
             need(frame->draft.id==QByteArray::fromHex("00000000000000000000000000000025"));
             need(frame->draft.revision==8 && frame->draft.text==QByteArray::fromHex("63616666c3a820e29895"));
+        }
+        if(index==35) {
+            need(frame->kind==17 && frame->facts.order.empty() &&
+                frame->draft.replaceStart==0 && frame->draft.replaceEnd==0);
+            auto ordinary=*frame;ordinary.kind=10;
+            auto ordinaryBytes=encode(ordinary);
+            need(ordinaryBytes.size()==bytes.size());
+            ordinaryBytes[207]=char(17); // Frame length plus fixed envelope.
+            need(ordinaryBytes==bytes);
+        }
+        if(index==36) {
+            need(frame->kind==12 && frame->requestDigest==read(root+"/35.sha256"));
+            need(frame->draft.revision==7 && frame->draft.text.startsWith(QByteArray::fromHex("efbbbf")));
         }
         for(qsizetype split=0;split<bytes.size();split+=bytes.size()>MaxFrame?65521:1) {
             Decoder decoder;auto first=decoder.feed(bytes.left(split));need(!first.error&&!first.frame&&first.consumed==split);
