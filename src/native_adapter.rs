@@ -232,15 +232,18 @@ impl std::fmt::Debug for DraftBinding {
             .finish_non_exhaustive()
     }
 }
-/// Plain text to insert between two exact strings on the selected page.
+/// One plain-text span between two exact strings on the selected page.
 #[derive(Clone, PartialEq, Eq)]
-pub struct TextInsertion {
+pub struct TextSpan {
     pub page: PageKey,
     pub before: String,
     pub after: String,
     pub text: String,
 }
-impl TextInsertion {
+/// The existing insertion API uses the same span as removal.
+pub use TextSpan as TextInsertion;
+
+impl TextSpan {
     fn validate(&self) -> Result<()> {
         if self.before.is_empty()
             || self.text.trim().is_empty()
@@ -263,9 +266,9 @@ impl TextInsertion {
         Ok(())
     }
 }
-impl std::fmt::Debug for TextInsertion {
+impl std::fmt::Debug for TextSpan {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TextInsertion")
+        f.debug_struct("TextSpan")
             .field("page", &self.page)
             .finish_non_exhaustive()
     }
@@ -306,6 +309,8 @@ pub enum Command {
     /// Presence/current selection cannot settle an uncertain effect.
     ReconcileSelection(SelectAdjacent),
     InsertText(TextInsertion),
+    /// Remove exactly this span from the live field. The caller owns edit eligibility.
+    RemoveText(TextSpan),
     WaitForDraft(DraftBinding),
     AcknowledgeDraft {
         draft: OperationId,
@@ -323,6 +328,7 @@ impl Command {
             Self::InsertAfter(_)
                 | Self::SelectAdjacent(_)
                 | Self::InsertText(_)
+                | Self::RemoveText(_)
                 | Self::AcknowledgeDraft { retained: true, .. }
         )
     }
@@ -375,6 +381,8 @@ pub enum Reply {
     DraftCleared,
     /// Exact live edit confirmed. Disk persistence requires separate evidence.
     TextInserted,
+    /// Exact live removal confirmed. Disk persistence requires separate evidence.
+    TextRemoved,
 }
 
 impl std::fmt::Debug for Reply {
@@ -428,6 +436,7 @@ impl std::fmt::Debug for Reply {
             Self::DraftPreserved => f.write_str("DraftPreserved"),
             Self::DraftCleared => f.write_str("DraftCleared"),
             Self::TextInserted => f.write_str("TextInserted"),
+            Self::TextRemoved => f.write_str("TextRemoved"),
         }
     }
 }
@@ -571,11 +580,13 @@ impl Frame {
                     Command::WaitForDraft(_)
                         | Command::AcknowledgeDraft { .. }
                         | Command::InsertText(_)
+                        | Command::RemoveText(_)
                 ) | Message::Response {
                     reply: Reply::DraftSubmitted { .. }
                         | Reply::DraftPreserved
                         | Reply::DraftCleared
-                        | Reply::TextInserted,
+                        | Reply::TextInserted
+                        | Reply::TextRemoved,
                     ..
                 }
             )
@@ -667,13 +678,17 @@ impl Frame {
                         w.facts(&value.expected);
                         w.uuid(value.target);
                     }
-                    Command::InsertText(insertion) => {
-                        insertion.validate()?;
-                        w.u8(12);
-                        w.page(insertion.page);
-                        w.text(&insertion.before);
-                        w.text(&insertion.after);
-                        w.text(&insertion.text);
+                    Command::InsertText(span) | Command::RemoveText(span) => {
+                        span.validate()?;
+                        w.u8(if matches!(command, Command::RemoveText(_)) {
+                            13
+                        } else {
+                            12
+                        });
+                        w.page(span.page);
+                        w.text(&span.before);
+                        w.text(&span.after);
+                        w.text(&span.text);
                     }
                     Command::WaitForDraft(binding) => {
                         binding.validate()?;
@@ -802,6 +817,7 @@ impl Frame {
                     Reply::DraftPreserved => w.u8(13),
                     Reply::DraftCleared => w.u8(14),
                     Reply::TextInserted => w.u8(15),
+                    Reply::TextRemoved => w.u8(16),
                 }
             }
         }
@@ -888,15 +904,19 @@ impl Frame {
                         _ => return Err(ProtocolError::Malformed),
                     },
                 },
-                12 if revision >= 4 => {
-                    let insertion = TextInsertion {
+                kind @ (12 | 13) if revision >= 4 => {
+                    let span = TextSpan {
                         page: r.page()?,
                         before: r.text(60_000)?,
                         after: r.text(60_000)?,
                         text: r.text(16_384)?,
                     };
-                    insertion.validate()?;
-                    Command::InsertText(insertion)
+                    span.validate()?;
+                    if kind == 12 {
+                        Command::InsertText(span)
+                    } else {
+                        Command::RemoveText(span)
+                    }
                 }
                 0 => Command::Observe,
                 6 if revision >= 4 => Command::CaptureVisual,
@@ -959,6 +979,7 @@ impl Frame {
                     13 if revision >= 4 => Reply::DraftPreserved,
                     14 if revision >= 4 => Reply::DraftCleared,
                     15 if revision >= 4 => Reply::TextInserted,
+                    16 if revision >= 4 => Reply::TextRemoved,
                     0 => Reply::Observed(r.facts()?),
                     8 if revision >= 4 => {
                         let dimensions = [r.u32()?, r.u32()?];
@@ -1334,7 +1355,9 @@ impl Session {
             return Err(ProtocolError::Busy);
         }
         match &command {
-            Command::WaitForDraft(_) | Command::InsertText(_) if self.offered_draft.is_some() => {
+            Command::WaitForDraft(_) | Command::InsertText(_) | Command::RemoveText(_)
+                if self.offered_draft.is_some() =>
+            {
                 return Err(ProtocolError::Busy);
             }
             Command::AcknowledgeDraft { draft, .. } if self.offered_draft != Some(*draft) => {
@@ -1439,7 +1462,8 @@ impl Session {
                 current.page.document == value.expected.page.document
                     && *target_present == current.order.contains(&value.target)
             }
-            (Command::InsertText(_), Reply::TextInserted) => true,
+            (Command::InsertText(_), Reply::TextInserted)
+            | (Command::RemoveText(_), Reply::TextRemoved) => true,
             (Command::WaitForDraft(_), Reply::DraftSubmitted { revision, text, .. }) => {
                 validate_submitted_draft(*revision, text)?;
                 true

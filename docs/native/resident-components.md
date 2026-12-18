@@ -233,6 +233,20 @@ It leaves focus alone and refuses a selection or active input composition.
 page separately before marking the answer delivered. Reconcile an uncertain
 outcome against that page before considering a new edit.
 
+#### Removing an owned span
+
+Use `Command::RemoveText` only with a plugin that supports it. Pass a `TextSpan`
+with the same byte limits as insertion. Supply the exact text to remove and all
+the text on either side, including any draft. The editor never searches for
+the first occurrence or uses the current caret. It verifies the selected page
+and the entire live text before removing that range.
+
+Establish edit authority in the client for the current visit. A text match alone
+cannot grant it. Journal the edit before sending it. `TextRemoved` confirms the
+live result. Check the saved page before committing history, and reconcile any
+unknown outcome without replay. A verified undo can be reversed by inserting
+the same span at the unchanged boundary.
+
 ### Firmware and library measurements
 
 The November 25, 2026 readback compared the running stock UI on an RM2 with the

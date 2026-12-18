@@ -74,58 +74,72 @@ fn text_insertion() -> TextInsertion {
 }
 
 #[test]
-fn text_insertion_requires_v4_and_correlates_mutation_replies() {
-    let command = Command::InsertText(text_insertion());
-    assert!(command.is_effectful());
-    let debug = format!("{command:?}");
-    for private in ["What?", "Earlier exchange", "Café"] {
-        assert!(!debug.contains(private));
-    }
-
-    let mut client = session();
-    let operation = OperationId(id(95));
-    let request = client.begin(operation, command.clone()).unwrap();
-    let bytes = request.encode().unwrap();
-    assert_eq!(Frame::decode(&bytes[4..]).unwrap(), request);
-    let history = HistoricalFrame::decode(&bytes).unwrap();
-    assert!(!format!("{history:?}").contains("bytes:"));
-
-    let reply = response(&request, Reply::TextInserted);
-    let encoded_reply = reply.encode().unwrap();
-    assert_eq!(encoded_reply.last(), Some(&15));
-    assert_eq!(Frame::decode(&encoded_reply[4..]).unwrap(), reply);
-    for mut frame in [bytes, encoded_reply] {
-        for revision in [1u16, 2, 3] {
-            frame[8..10].copy_from_slice(&revision.to_be_bytes());
-            assert!(HistoricalFrame::decode(&frame).is_err());
+fn text_edits_require_v4_and_correlate_mutation_replies() {
+    for (command, confirmation, code, wrong) in [
+        (
+            Command::InsertText(text_insertion()),
+            Reply::TextInserted,
+            15,
+            Reply::TextRemoved,
+        ),
+        (
+            Command::RemoveText(text_insertion()),
+            Reply::TextRemoved,
+            16,
+            Reply::TextInserted,
+        ),
+    ] {
+        assert!(command.is_effectful());
+        let debug = format!("{command:?}");
+        for private in ["What?", "Earlier exchange", "Café"] {
+            assert!(!debug.contains(private));
         }
-    }
-    assert_eq!(
-        client.complete(&response(&request, Reply::DraftCleared)),
-        Err(ProtocolError::WrongResponse)
-    );
-    assert_eq!(client.complete(&reply), Ok(Reply::TextInserted));
 
-    let request = client.begin(OperationId(id(97)), command.clone()).unwrap();
-    let rejected = Reply::Rejected(Rejection::ExecutorBeforeMutation);
-    assert_eq!(
-        client.complete(&response(&request, rejected.clone())),
-        Ok(rejected)
-    );
+        let mut client = session();
+        let operation = OperationId(id(95));
+        let request = client.begin(operation, command.clone()).unwrap();
+        let bytes = request.encode().unwrap();
+        assert_eq!(Frame::decode(&bytes[4..]).unwrap(), request);
+        let history = HistoricalFrame::decode(&bytes).unwrap();
+        assert!(!format!("{history:?}").contains("bytes:"));
 
-    let operation = OperationId(id(98));
-    let request = client.begin(operation, command).unwrap();
-    assert_eq!(
-        client.complete(&response(&request, Reply::Indeterminate)),
-        Ok(Reply::Indeterminate)
-    );
-    assert_eq!(
-        client.close(),
-        LostRequest::Indeterminate {
-            operation,
-            request_sha256: request.fingerprint().unwrap(),
+        let reply = response(&request, confirmation.clone());
+        let encoded_reply = reply.encode().unwrap();
+        assert_eq!(encoded_reply.last(), Some(&code));
+        assert_eq!(Frame::decode(&encoded_reply[4..]).unwrap(), reply);
+        for mut frame in [bytes, encoded_reply] {
+            for revision in [1u16, 2, 3] {
+                frame[8..10].copy_from_slice(&revision.to_be_bytes());
+                assert!(HistoricalFrame::decode(&frame).is_err());
+            }
         }
-    );
+        assert_eq!(
+            client.complete(&response(&request, wrong)),
+            Err(ProtocolError::WrongResponse)
+        );
+        assert_eq!(client.complete(&reply), Ok(confirmation));
+
+        let request = client.begin(OperationId(id(97)), command.clone()).unwrap();
+        let rejected = Reply::Rejected(Rejection::ExecutorBeforeMutation);
+        assert_eq!(
+            client.complete(&response(&request, rejected.clone())),
+            Ok(rejected)
+        );
+
+        let operation = OperationId(id(98));
+        let request = client.begin(operation, command).unwrap();
+        assert_eq!(
+            client.complete(&response(&request, Reply::Indeterminate)),
+            Ok(Reply::Indeterminate)
+        );
+        assert_eq!(
+            client.close(),
+            LostRequest::Indeterminate {
+                operation,
+                request_sha256: request.fingerprint().unwrap(),
+            }
+        );
+    }
 }
 
 #[test]
@@ -147,10 +161,15 @@ fn only_the_issuing_session_can_acknowledge_its_pending_draft_once() {
     };
     assert!(!format!("{submitted:?}").contains("double that"));
     client.complete(&response(&request, submitted)).unwrap();
-    assert_eq!(
-        client.prepare(OperationId(id(95)), Command::InsertText(text_insertion())),
-        Err(ProtocolError::Busy)
-    );
+    for edit in [
+        Command::InsertText(text_insertion()),
+        Command::RemoveText(text_insertion()),
+    ] {
+        assert_eq!(
+            client.prepare(OperationId(id(95)), edit),
+            Err(ProtocolError::Busy)
+        );
+    }
     let ack = Command::AcknowledgeDraft {
         draft,
         retained: true,
