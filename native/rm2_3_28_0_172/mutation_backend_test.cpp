@@ -170,6 +170,49 @@ void focusedEditor() {
           value() == changed, "a replacement identity cannot authorize clearance");
     submit(changed, before.size() + leading.size() + corrected.size());
     check(edits == 2, "a replacement finishes the subscription");
+
+    int physicalSubmits = 0;
+    Editor::Draft physicalDraft;
+    Editor physicalEditor(*field, {before, after, QKeyCombination(Qt::Key_Return),
+                                   {}, [&] { return current; }},
+                          [&](Editor::Draft d) { ++physicalSubmits; physicalDraft = std::move(d); });
+    const auto physicalKey = [&](QEvent::Type type, quint32 scan, bool repeat = false) {
+        QKeyEvent event(type, Qt::Key_Return, Qt::NoModifier, scan, 0, 0,
+                        QStringLiteral("\r"), repeat);
+        QCoreApplication::sendEvent(&window, &event);
+    };
+    const auto positionDraft = [&](const QString &text) {
+        field->setProperty("text", before + text + after);
+        field->setProperty("cursorPosition", int(before.size() + text.size()));
+    };
+    constexpr quint32 returnScan = 28, otherScan = 96;
+    positionDraft(draft);
+    physicalKey(QEvent::KeyPress, returnScan);
+    physicalKey(QEvent::KeyRelease, returnScan, true);
+    physicalKey(QEvent::KeyPress, returnScan, true);
+    check(!physicalSubmits && value() == before + draft + after,
+          "holding and repeating a physical Submit keeps the exact draft and sends nothing");
+    physicalKey(QEvent::KeyRelease, otherScan);
+    check(!physicalSubmits && value() == before + draft + after,
+          "another physical key release cannot publish a draft");
+    physicalKey(QEvent::KeyRelease, returnScan);
+    physicalKey(QEvent::KeyRelease, returnScan);
+    check(physicalSubmits == 1 && physicalDraft.text == draft && value() == before + draft + after,
+          "matching physical release publishes the exact draft once");
+    check(physicalEditor.acknowledge(physicalDraft.operation, true) == Editor::Result::Cleared &&
+          value() == before + after, "the physical submission uses the ordinary clear");
+
+    positionDraft(QStringLiteral("before edit"));
+    physicalKey(QEvent::KeyPress, returnScan);
+    commit(QStringLiteral("!"));
+    physicalKey(QEvent::KeyRelease, returnScan);
+    check(physicalSubmits == 1 && value() == before + "before edit!" + after,
+          "an intervening edit invalidates the pending physical release");
+    physicalKey(QEvent::KeyPress, returnScan);
+    check(physicalSubmits == 1, "a new physical press still waits for release");
+    physicalKey(QEvent::KeyRelease, returnScan);
+    check(physicalSubmits == 2 && physicalDraft.text == "before edit!" &&
+          value() == before + "before edit!" + after, "a new physical gesture submits the current edit");
 }
 
 int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config &config) {

@@ -144,8 +144,22 @@ private:
     }
 
     bool eventFilter(QObject *, QEvent *event) override {
-        if (retained_ || replacementSent_ || !matches(*event)) return false;
+        if (retained_ || replacementSent_) return false;
+        if (heldScan_ && (event->type() == QEvent::KeyRelease || event->type() == QEvent::KeyPress)) {
+            const auto &key = *static_cast<QKeyEvent *>(event);
+            if (key.nativeScanCode() == heldScan_ && key.key() == int(binding_.key.key())) {
+                if (key.isAutoRepeat()) return true;
+                if (event->type() == QEvent::KeyRelease) {
+                    heldScan_ = 0;
+                    if (!stale_) within([&](const Guard &guard) { capture(event, guard); });
+                    return true;
+                }
+            }
+        }
+        if (!matches(*event)) return false;
         if (pending_) return !stale_ && ready();
+        // A new explicit action can supersede a lost release.
+        heldScan_ = 0;
         bool consumed = false;
         within([&](const Guard &guard) { consumed = capture(event, guard); });
         return consumed;
@@ -165,6 +179,16 @@ private:
         const bool replaced = validText(replacement);
         if (top == replaced || !guard() || !document_ || document_->revision() != revision) return false;
         stale_ = false;
+        // A request guard opened on physical key-down would see its own
+        // shortcut as new activity. Recheck the edit and visit on release.
+        if (event->type() == QEvent::KeyPress) {
+            const auto scan = static_cast<QKeyEvent *>(event)->nativeScanCode();
+            if (scan) {
+                heldScan_ = scan;
+                event->accept();
+                return true;
+            }
+        }
         const Draft draft{QUuid::createUuid(), replaced ? replacement : text, revision, replaced};
         if (replaced) replacementSent_ = true;
         else pending_ = draft;
@@ -180,6 +204,7 @@ private:
     Submit submit_;
     Scope scope_;
     std::optional<Draft> pending_;
+    quint32 heldScan_ = 0;
     bool stale_ = false, retained_ = false, replacementSent_ = false;
 };
 } // namespace remarkable::resident
