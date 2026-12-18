@@ -13,3 +13,7 @@ Use 256 originals as the working limit for this preview. Reserve one extra posit
 ## Risks / Trade-offs
 
 A full order costs more lookups. Preserve existing deadlines and stop on drift. Hosted checks establish representation and modeled behavior. The largest practical notebook on physical hardware remains a separate measurement.
+
+## Verification
+
+[Editor and transport checks](https://github.com/s116821/ReMarkableOpenSDK/pull/97#issuecomment-7844771961) exercised full-order insertion, refusal, observation, reconciliation and capture. On the RM2, verify one hold in the middle of a long notebook opens the new page before the model request. Repeat from the same source and confirm the conversation is reused, all original pages remain in order and the existing deadline is met.

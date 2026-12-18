@@ -6,5 +6,5 @@
 
 ## 2. Verify and publish
 
-- [ ] Verify the normal pipeline and document remaining device checks.
-- [ ] Sync the specification and archive the completed change.
+- [x] Verify the normal pipeline and document remaining device checks.
+- [x] Sync the specification and archive the completed change.
