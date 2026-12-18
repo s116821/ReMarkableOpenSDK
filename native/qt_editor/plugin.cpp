@@ -5,6 +5,7 @@
 #include <QQuickPaintedItem>
 #include <QRect>
 #include <QSet>
+#include <chrono>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -31,7 +32,6 @@ class SelectedDraft final : public QObject, public std::enable_shared_from_this<
     QPointer<QQuickWindow> window_;
     QPointer<QQuickItem> field_;
     std::shared_ptr<FocusedSubmission> listener_;
-    std::function<void()> endPresentation_;
     Id issued_;
     bool expired_ = false;
 
@@ -43,6 +43,8 @@ class SelectedDraft final : public QObject, public std::enable_shared_from_this<
     }
     void onSelected(QQuickItem *item, const FocusedSubmission::Action &action) {
         if (!item || item != field_ || !live()) return;
+        // A transient child must not count against the selected scene limits.
+        emit endPresentation();
         const auto sample = reader_selected::observeCreationJoin(window_, [this] { return live(); },
             reader_selected::MaxObservationMs, {},
             [&](QObject *, QObject *, QObject *, const QVariant &,
@@ -81,7 +83,6 @@ class SelectedDraft final : public QObject, public std::enable_shared_from_this<
             result.draft.text = draft.text.toUtf8();
             if (draft.replacement) expired_ = true;
             else issued_ = result.draft.id;
-            if (endPresentation_) endPresentation_();
             if (!endpoint_->submitDraft(wait_, std::move(result))) expired_ = true;
         };
         auto scoped = [owner = weak_from_this(), item](const FocusedSubmission::Action &action) {
@@ -101,12 +102,15 @@ class SelectedDraft final : public QObject, public std::enable_shared_from_this<
         });
     }
 
+signals:
+    void endPresentation();
+
 private slots:
     void expire() {
         if (expired_) return;
         expired_ = true;
         if (endpoint_ && endpoint_->waitingFor(wait_)) {
-            if (endPresentation_) endPresentation_();
+            emit endPresentation();
             Frame refusal;
             refusal.kind = 3;
             refusal.rejection = 3;
@@ -115,11 +119,9 @@ private slots:
     }
 
 public:
-    SelectedDraft(Endpoint &endpoint, Endpoint::Lease lease, QObject *parent,
-                  std::function<void()> endPresentation = {})
+    SelectedDraft(Endpoint &endpoint, Endpoint::Lease lease, QObject *parent)
         : endpoint_(&endpoint), wait_(std::move(lease)),
-          window_(qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow())),
-          endPresentation_(std::move(endPresentation)) {
+          window_(qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow())) {
         connect(parent, &QObject::destroyed, this, &SelectedDraft::expire);
     }
 
@@ -352,6 +354,7 @@ class EditorSession final : public QObject {
         const bool waiting = lease->request().kind == 17;
         const auto live = [&] {
             return self && window && peer &&
+                std::chrono::steady_clock::now() < lease->deadline() &&
                 (waiting ? self->endpoint_.waitingFor(lease) : self->endpoint_.admits(lease));
         };
         if (!live()) return false;
@@ -486,12 +489,12 @@ class EditorSession final : public QObject {
             if (request.kind == 12 || request.kind == 13) return editText(lease);
             const bool withProgress = request.kind == 17;
             QPointer<EditorSession> self(this);
-            std::function<void()> endPresentation;
-            if (withProgress) endPresentation = [self] { if (self) self->retirePending(); };
-            auto binding = std::make_shared<SelectedDraft>(endpoint_, lease, owner, std::move(endPresentation));
+            auto binding = std::make_shared<SelectedDraft>(endpoint_, lease, owner);
             if (!binding->start()) return reject(3, "draft-page");
+            if (!self) return;
             draft_ = std::move(binding);
             if (withProgress) {
+                connect(draft_.get(), &SelectedDraft::endPresentation, this, &EditorSession::retirePending);
                 const char *stage = "pending-selection";
                 bool shown = false;
                 // Presentation is optional after the listener owns the request.
