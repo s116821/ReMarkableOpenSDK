@@ -33,6 +33,7 @@ struct DraftPayload {
     quint32 key=0, revision=0;
     QByteArray commit,before,after,text;
     bool retained=false;
+    quint16 replaceStart=0, replaceEnd=0; // UTF-8 byte range inside after (request 14).
 };
 struct Frame {
     // Exact wire runtime: three digests, boot UUID, PID, start ticks, activation UUID.
@@ -151,7 +152,7 @@ inline std::optional<Frame> decode(const QByteArray &payload) {
        (f.message==0?f.server!=QByteArray(16,0):!validId(f.server)))return {};
     if(f.message==2) {
         f.kind=r.number<quint8>();
-        if(f.kind==10) {
+        if(f.kind==10||f.kind==14) {
             f.facts.document=r.id();
             f.facts.page=r.id();
             f.draft.key=r.number<quint32>();
@@ -162,6 +163,13 @@ inline std::optional<Frame> decode(const QByteArray &payload) {
             if(!r.good||(!f.draft.key&&f.draft.commit.isEmpty())||f.draft.before.isEmpty()||
                !detail::validDraftUtf8(f.draft.commit)||!detail::validDraftUtf8(f.draft.before)||
                !detail::validDraftUtf8(f.draft.after))return {};
+            if(f.kind==14) {
+                auto &d=f.draft;
+                d.replaceStart=r.number<quint16>();
+                d.replaceEnd=r.number<quint16>();
+                if(!r.good||!d.replaceStart||d.replaceStart>=d.replaceEnd||d.replaceEnd>d.after.size()||
+                   !detail::validDraftUtf8(d.after.mid(d.replaceStart,d.replaceEnd-d.replaceStart),true))return {};
+            }
         } else if(f.kind==11) {
             f.draft.id=r.id();
             const auto retained=r.number<quint8>();
@@ -202,7 +210,7 @@ inline std::optional<Frame> decode(const QByteArray &payload) {
         }
     } else if(f.message==3) {
         f.requestDigest=r.take(32);f.kind=r.number<quint8>();
-        if(f.kind>16)return {};
+        if(f.kind>17)return {};
         if(f.kind<12) {
 #ifdef RSDK_DEVELOPMENT_ORDINARY_CLOSE_V1
 #ifdef RSDK_DEVELOPMENT_FIXTURE_REOPEN_V1
@@ -228,7 +236,7 @@ inline std::optional<Frame> decode(const QByteArray &payload) {
         } else if(f.kind==2||f.kind==6) {
             f.facts=r.facts();const auto present=r.number<quint8>();if(present>1)return {};f.targetPresent=present;
         } else if(f.kind==3) {f.rejection=r.number<quint8>();if(f.rejection>4)return {};}
-        else if(f.kind==12) {
+        else if(f.kind==12||f.kind==17) {
             f.draft.id=r.id();
             f.draft.revision=r.number<quint32>();
             if(f.draft.revision>detail::MaxDraftInteger)return {};
@@ -253,7 +261,7 @@ inline QByteArray encode(const Frame &f) {
     w.bytes+=f.client;w.bytes+=f.server;w.number<quint64>(f.sequence);w.bytes+=f.operation;w.number<quint8>(f.message);
     if(f.message==2) {
         w.number<quint8>(f.kind);
-        if(f.kind==10) {
+        if(f.kind==10||f.kind==14) {
             const auto &d=f.draft;
             if(!validId(f.facts.document)||!validId(f.facts.page)||
                d.commit.size()>detail::MaxDraftCommit||d.before.size()>detail::MaxDraftContext||
@@ -264,6 +272,10 @@ inline QByteArray encode(const Frame &f) {
             w.draftString(d.commit);
             w.draftString(d.before);
             w.draftString(d.after);
+            if(f.kind==14) {
+                w.number<quint16>(d.replaceStart);
+                w.number<quint16>(d.replaceEnd);
+            }
         } else if(f.kind==11) {
             if(!validId(f.draft.id))return {};
             w.bytes+=f.draft.id;
@@ -293,7 +305,7 @@ inline QByteArray encode(const Frame &f) {
         else if(f.kind==1){w.bytes+=f.facts.document;w.bytes+=f.target;w.order(f.facts.order);}
         else if(f.kind==2||f.kind==6){w.facts(f.facts);w.number<quint8>(f.targetPresent?1:0);}
         else if(f.kind==3)w.number<quint8>(f.rejection);
-        else if(f.kind==12) {
+        else if(f.kind==12||f.kind==17) {
             if(!validId(f.draft.id)||f.draft.text.size()>detail::MaxDraftText)return {};
             w.bytes+=f.draft.id;
             w.number<quint32>(f.draft.revision);

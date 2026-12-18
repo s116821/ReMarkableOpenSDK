@@ -5,6 +5,7 @@
 use crate::{OperationId, PageKey, Uuid};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
+use std::ops::Range;
 
 #[cfg(target_os = "linux")]
 pub mod transport;
@@ -223,6 +224,13 @@ impl DraftBinding {
         }
         Ok(())
     }
+
+    fn replaced_text(&self, span: &Range<u16>) -> Result<&str> {
+        self.after
+            .get(usize::from(span.start)..usize::from(span.end))
+            .filter(|text| span.start != 0 && !text.trim().is_empty())
+            .ok_or(ProtocolError::Malformed)
+    }
 }
 impl std::fmt::Debug for DraftBinding {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -312,6 +320,12 @@ pub enum Command {
     /// Remove exactly this span from the live field. The caller owns edit eligibility.
     RemoveText(TextSpan),
     WaitForDraft(DraftBinding),
+    /// Also accept an edit to one known span in `binding.after`.
+    /// The half-open UTF-8 byte range must leave an unchanged prefix in the suffix.
+    WaitForDraftOrReplacement {
+        binding: DraftBinding,
+        span: Range<u16>,
+    },
     AcknowledgeDraft {
         draft: OperationId,
         retained: bool,
@@ -377,6 +391,12 @@ pub enum Reply {
         revision: u32,
         text: String,
     },
+    /// The user submitted an edit in place. This ID never authorizes a clear.
+    ReplacementSubmitted {
+        submission: OperationId,
+        revision: u32,
+        text: String,
+    },
     DraftPreserved,
     DraftCleared,
     /// Exact live edit confirmed. Disk persistence requires separate evidence.
@@ -431,6 +451,15 @@ impl std::fmt::Debug for Reply {
             } => f
                 .debug_struct("DraftSubmitted")
                 .field("draft", draft)
+                .field("revision", revision)
+                .finish_non_exhaustive(),
+            Self::ReplacementSubmitted {
+                submission,
+                revision,
+                ..
+            } => f
+                .debug_struct("ReplacementSubmitted")
+                .field("submission", submission)
                 .field("revision", revision)
                 .finish_non_exhaustive(),
             Self::DraftPreserved => f.write_str("DraftPreserved"),
@@ -578,11 +607,13 @@ impl Frame {
                 &self.message,
                 Message::Request(
                     Command::WaitForDraft(_)
+                        | Command::WaitForDraftOrReplacement { .. }
                         | Command::AcknowledgeDraft { .. }
                         | Command::InsertText(_)
                         | Command::RemoveText(_)
                 ) | Message::Response {
                     reply: Reply::DraftSubmitted { .. }
+                        | Reply::ReplacementSubmitted { .. }
                         | Reply::DraftPreserved
                         | Reply::DraftCleared
                         | Reply::TextInserted
@@ -690,14 +721,24 @@ impl Frame {
                         w.text(&span.after);
                         w.text(&span.text);
                     }
-                    Command::WaitForDraft(binding) => {
+                    Command::WaitForDraft(binding)
+                    | Command::WaitForDraftOrReplacement { binding, .. } => {
                         binding.validate()?;
-                        w.u8(10);
+                        let replacement = match command {
+                            Command::WaitForDraftOrReplacement { span, .. } => Some(span),
+                            _ => None,
+                        };
+                        w.u8(if replacement.is_some() { 14 } else { 10 });
                         w.page(binding.page);
                         w.u32(binding.key_combination);
                         w.text(&binding.commit);
                         w.text(&binding.before);
                         w.text(&binding.after);
+                        if let Some(span) = replacement {
+                            binding.replaced_text(span)?;
+                            w.u16(span.start);
+                            w.u16(span.end);
+                        }
                     }
                     Command::AcknowledgeDraft { draft, retained } => {
                         w.u8(11);
@@ -807,9 +848,18 @@ impl Frame {
                         draft,
                         revision,
                         text,
+                    }
+                    | Reply::ReplacementSubmitted {
+                        submission: draft,
+                        revision,
+                        text,
                     } => {
                         validate_submitted_draft(*revision, text)?;
-                        w.u8(12);
+                        w.u8(if matches!(reply, Reply::DraftSubmitted { .. }) {
+                            12
+                        } else {
+                            17
+                        });
                         w.uuid(draft.0);
                         w.u32(*revision);
                         w.text(text);
@@ -885,7 +935,7 @@ impl Frame {
                 9 if revision >= 4 => Command::ReopenFixture(r.facts()?),
                 #[cfg(feature = "development-native-close")]
                 8 if revision >= 4 => Command::ObserveClosed,
-                10 if revision >= 4 => {
+                kind @ (10 | 14) if revision >= 4 => {
                     let binding = DraftBinding {
                         page: r.page()?,
                         key_combination: r.u32()?,
@@ -894,7 +944,13 @@ impl Frame {
                         after: r.text(60_000)?,
                     };
                     binding.validate()?;
-                    Command::WaitForDraft(binding)
+                    if kind == 14 {
+                        let span = r.u16()?..r.u16()?;
+                        binding.replaced_text(&span)?;
+                        Command::WaitForDraftOrReplacement { binding, span }
+                    } else {
+                        Command::WaitForDraft(binding)
+                    }
                 }
                 11 if revision >= 4 => Command::AcknowledgeDraft {
                     draft: OperationId(r.uuid()?),
@@ -965,15 +1021,23 @@ impl Frame {
                     11 if revision >= 4 => Reply::FixtureReopenDispatched,
                     #[cfg(feature = "development-native-close")]
                     10 if revision >= 4 => Reply::ClosedObserved,
-                    12 if revision >= 4 => {
+                    kind @ (12 | 17) if revision >= 4 => {
                         let draft = OperationId(r.uuid()?);
                         let revision = r.u32()?;
                         let text = r.text(4096)?;
                         validate_submitted_draft(revision, &text)?;
-                        Reply::DraftSubmitted {
-                            draft,
-                            revision,
-                            text,
+                        if kind == 17 {
+                            Reply::ReplacementSubmitted {
+                                submission: draft,
+                                revision,
+                                text,
+                            }
+                        } else {
+                            Reply::DraftSubmitted {
+                                draft,
+                                revision,
+                                text,
+                            }
                         }
                     }
                     13 if revision >= 4 => Reply::DraftPreserved,
@@ -1355,7 +1419,10 @@ impl Session {
             return Err(ProtocolError::Busy);
         }
         match &command {
-            Command::WaitForDraft(_) | Command::InsertText(_) | Command::RemoveText(_)
+            Command::WaitForDraft(_)
+            | Command::WaitForDraftOrReplacement { .. }
+            | Command::InsertText(_)
+            | Command::RemoveText(_)
                 if self.offered_draft.is_some() =>
             {
                 return Err(ProtocolError::Busy);
@@ -1380,7 +1447,12 @@ impl Session {
     #[cfg(target_os = "linux")]
     fn waiting_for_draft(&self) -> bool {
         self.pending.as_ref().is_some_and(|(frame, _)| {
-            matches!(&frame.message, Message::Request(Command::WaitForDraft(_)))
+            matches!(
+                &frame.message,
+                Message::Request(
+                    Command::WaitForDraft(_) | Command::WaitForDraftOrReplacement { .. }
+                )
+            )
         })
     }
     /// A mismatch retains pending ambiguity; it cannot consume the operation.
@@ -1464,14 +1536,25 @@ impl Session {
             }
             (Command::InsertText(_), Reply::TextInserted)
             | (Command::RemoveText(_), Reply::TextRemoved) => true,
-            (Command::WaitForDraft(_), Reply::DraftSubmitted { revision, text, .. }) => {
+            (
+                Command::WaitForDraft(_) | Command::WaitForDraftOrReplacement { .. },
+                Reply::DraftSubmitted { revision, text, .. },
+            ) => {
                 validate_submitted_draft(*revision, text)?;
                 true
+            }
+            (
+                Command::WaitForDraftOrReplacement { binding, span },
+                Reply::ReplacementSubmitted { revision, text, .. },
+            ) => {
+                validate_submitted_draft(*revision, text)?;
+                binding.replaced_text(span)? != text
             }
             (Command::AcknowledgeDraft { .. }, Reply::DraftPreserved)
             | (Command::AcknowledgeDraft { retained: true, .. }, Reply::DraftCleared) => true,
             (
                 Command::WaitForDraft(_)
+                | Command::WaitForDraftOrReplacement { .. }
                 | Command::AcknowledgeDraft {
                     retained: false, ..
                 },

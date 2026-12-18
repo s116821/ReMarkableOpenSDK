@@ -132,6 +132,43 @@ void focusedEditor() {
           value() == before + "again!" + after, "late duplicate cannot remove text");
     key();
     check(calls == 3, "a retained but uncleared draft requires reconciliation");
+
+    // Offer either the ordinary top draft or the caller-selected question.
+    const QString leading = QStringLiteral("Q: ");
+    const QString original = QStringLiteral("24 / 6");
+    const QString trailing = QStringLiteral("\nA: 4");
+    const QString corrected = QStringLiteral("36 / 6 \U0001F642");
+    int edits = 0;
+    Editor::Draft selected;
+    Editor both(*field, {before, after, {}, QStringLiteral("\n"), [&] { return current; },
+                        Editor::Replacement{leading, original, trailing}},
+                [&](Editor::Draft d) { ++edits; selected = std::move(d); });
+    const auto submit = [&](const QString &text, qsizetype caret) {
+        field->setProperty("text", text);
+        field->setProperty("cursorPosition", int(caret));
+        QInputMethodEvent event;
+        event.setCommitString(QStringLiteral("\n"));
+        QCoreApplication::sendEvent(field, &event);
+    };
+    submit(before + after, before.size() + leading.size() + original.size());
+    check(edits == 0, "an unchanged nominated span is not a replacement");
+    submit(before + "new" + leading + corrected + trailing,
+           before.size() + 3 + leading.size() + corrected.size());
+    check(edits == 0 && value().contains("new" + leading + corrected),
+          "mixed edits are preserved without a submission");
+    submit(before + "new" + after, before.size() + 3);
+    check(edits == 1 && !selected.replacement && selected.text == "new",
+          "the extended subscription still submits an ordinary top draft");
+    check(both.acknowledge(selected.operation, true) == Editor::Result::Cleared &&
+          value() == before + after, "the top draft still uses the ordinary clear");
+    const auto changed = before + leading + corrected + trailing;
+    submit(changed, before.size() + leading.size() + corrected.size());
+    check(edits == 2 && selected.replacement && selected.text == corrected && value() == changed,
+          "a replacement submits the exact span without changing the editor");
+    check(both.acknowledge(selected.operation, true) == Editor::Result::Preserved &&
+          value() == changed, "a replacement identity cannot authorize clearance");
+    submit(changed, before.size() + leading.size() + corrected.size());
+    check(edits == 2, "a replacement finishes the subscription");
 }
 
 int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config &config) {
@@ -165,6 +202,22 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
             std::fflush(stdout);
             return;
         }
+        if (count == 1 && byte == 'F') {
+            field->forceActiveFocus();
+            check(QGuiApplication::focusObject() == field, "focus the replacement editor");
+            std::puts("field-refocused");
+            std::fflush(stdout);
+            return;
+        }
+        if (count == 1 && byte == 'R') {
+            const auto replacement = QStringLiteral("Title\n\nQ: triple that\nA: 8\n\nA: 4");
+            field->setProperty("text", replacement);
+            field->setProperty("cursorPosition", int(QStringLiteral("Title\n\nQ: triple that").size()));
+            QKeyEvent send(QEvent::KeyPress, Qt::Key_Return, Qt::ControlModifier);
+            QCoreApplication::sendEvent(&view.window, &send);
+            check(field->property("text").toString() == replacement, "replacement leaves all text in place");
+            return;
+        }
         check(count == 1 && byte == 'S', "parent requests one user action after the listener is ready");
         QInputMethodEvent text;
         text.setCommitString(QStringLiteral("double that"));
@@ -179,8 +232,8 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
     std::puts("editor-ready");
     std::fflush(stdout);
     const int status = app.exec();
-    check(field->property("text").toString() == "Title\n\nQ: double that\nA: 8\n\nA: 4",
-          "one live insertion preserved the existing history");
+    check(field->property("text").toString() == "Title\n\nQ: triple that\nA: 8\n\nA: 4",
+          "replacement and failed clearance preserved the existing history");
     auto order = config.request.expectedPages;
     order.insert(config.request.sourceIndex + 1, config.request.targetPageId);
     check(controller.calls == 1 && view.document.pages == order, "exactly one editor insertion");
@@ -385,6 +438,36 @@ void hostedEditor(const QString &root, const resident::Frame &original, int sour
     placement.kind = 12;
     placement.draft.text = turn;
     check(place(20) == 15, "restore the original exchange at the same boundary");
+
+    check(editor.write("F", 1) == 1, "refocus the field for a replacement");
+    until([&] {
+        output += editor.readAllStandardOutput();
+        return output.contains("field-refocused");
+    }, "wait for the replacement field to regain focus", 5000);
+    output.clear();
+    wait.kind = 14;
+    wait.sequence = 21;
+    wait.operation = QByteArray(16, 67);
+    wait.draft.after = "Q: double that\nA: 8\n\nA: 4";
+    wait.draft.replaceStart = 3;
+    wait.draft.replaceEnd = 14;
+    check(peer.write(resident::encode(wait)) > 0, "offer the top draft and the exact question span");
+    until([&] {
+        output += editor.readAllStandardOutput();
+        return output.contains("Buddy editor accepted the page subscription (field attached)");
+    }, "wait for the replacement subscription", 5000);
+    check(editor.write("R", 1) == 1, "submit a correction in the selected field");
+    const auto replacement = receive(peer);
+    check(replacement.kind == 17 && replacement.draft.text == "triple that" &&
+          resident::validId(replacement.draft.id) &&
+          replacement.requestDigest == resident::fingerprint(wait),
+          "replacement submission is read-only and correlated");
+    ack.sequence = 22;
+    ack.operation = replacement.draft.id;
+    ack.draft.id = replacement.draft.id;
+    check(peer.write(resident::encode(ack)) > 0 && receive(peer).kind == 3,
+          "the replacement cannot be acknowledged for removal");
+
     peer.disconnectFromServer();
     editor.closeWriteChannel();
     check(editor.waitForFinished(5000) && editor.exitStatus() == QProcess::NormalExit &&
