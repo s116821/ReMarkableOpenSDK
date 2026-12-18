@@ -71,6 +71,7 @@ fn authenticated_capture_from_actual_qt_producer() {
         else {
             panic!()
         };
+        assert_eq!(source.order().len(), 257);
         let reply = client
             .execute(
                 OperationId(id(72)),

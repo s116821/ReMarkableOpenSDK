@@ -1,5 +1,6 @@
 #pragma once
 // SDK resident protocol v4. Parsed values are peer assertions, not native leases.
+#include "reader_order_limits.h"
 #include <QByteArray>
 #include <QCryptographicHash>
 #include <QSet>
@@ -15,6 +16,7 @@ namespace remarkable::resident {
 constexpr qsizetype MaxFrame = 65536;
 constexpr qsizetype MaxCapturePng = 1048576, MaxCaptureFrame = MaxCapturePng + MaxFrame;
 constexpr std::size_t MaxPages = 2048;
+constexpr std::size_t MaxCapturePages = reader_order::captureLimit(reader_order::Profile::Editor);
 constexpr std::size_t MaxInkLines = 512;
 using Id = QByteArray; // Exactly sixteen nonzero bytes, validated on the wire.
 inline bool validId(const Id &id) { return id.size()==16 && id!=QByteArray(16,0); }
@@ -86,7 +88,7 @@ inline bool validImage(const Capture &c,quint8 procedure) {
         QCryptographicHash::hash(c.png,QCryptographicHash::Sha256)==c.sha256;
 }
 inline bool validCapture(const Facts &before,const Capture &c) {
-    return validFacts(before)&&before.order.size()<=17&&before.document==c.after.document&&
+    return validFacts(before)&&before.order.size()<=MaxCapturePages&&before.document==c.after.document&&
         before.page==c.after.page&&before.order==c.after.order&&validImage(c,1);
 }
 namespace detail {
@@ -230,7 +232,7 @@ inline std::optional<Frame> decode(const QByteArray &payload) {
 #else
         if(f.kind>6)return {};
 #endif
-        if(f.kind==5) {f.facts=r.facts();if(f.facts.order.size()>17)return {};}
+        if(f.kind==5) {f.facts=r.facts();if(f.facts.order.size()>MaxCapturePages)return {};}
         else if(f.kind&&f.kind!=6) {
             f.facts=r.facts();f.target=r.id();
             if(f.kind<=2){for(const auto &id:f.facts.order)if(id==f.target)return {};}
@@ -287,6 +289,7 @@ inline QByteArray encode(const Frame &f) {
     // Reject oversized fields before appending any caller-controlled collection.
     if(f.runtime.size()!=140||f.client.size()!=16||f.server.size()!=16||f.operation.size()!=16||
        f.facts.order.size()>MaxPages||f.capture.png.size()>MaxCapturePng)return {};
+    if(f.message==2&&f.kind==5&&f.facts.order.size()>MaxCapturePages)return {};
     if((f.message==2&&f.kind&&f.kind<10&&f.kind!=6&&f.kind!=8)||(f.message==3&&(f.kind<3||f.kind==5||f.kind==6))) {
         if(!validFacts(f.facts))return {};
     }

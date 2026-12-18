@@ -1,6 +1,7 @@
 #pragma once
 // Original ordinary-controller diagnostic; no exclusion, persistence or retry lease.
 #include "reader_selected_view_probe.h"
+#include "../resident/reader_order_limits.h"
 #include "qt_qml_creation_bridge.h"
 #include <QJSValue>
 #include <QQmlExpression>
@@ -20,9 +21,11 @@ struct Request {
     QStringList expectedPages;
     int sourceIndex = -1;
     QSizeF paperSize{1404, 1872};
+    reader_order::Profile profile = reader_order::Profile::Legacy;
     bool valid() const {
+        const int limit = profile == reader_order::Profile::Editor ? reader_order::originalLimit(profile) : 32;
         if (!canonicalId(documentId) || !canonicalId(sourcePageId) || !canonicalId(targetPageId) ||
-            expectedPages.isEmpty() || expectedPages.size() > 32 || sourceIndex < 0 || sourceIndex >= expectedPages.size() ||
+            expectedPages.isEmpty() || expectedPages.size() > limit || sourceIndex < 0 || sourceIndex >= expectedPages.size() ||
             expectedPages[sourceIndex] != sourcePageId || expectedPages.contains(targetPageId) ||
             !std::isfinite(paperSize.width()) || !std::isfinite(paperSize.height()) ||
             paperSize.width() <= 0 || paperSize.height() <= 0 || paperSize.width() > 16384 || paperSize.height() > 16384) return false;

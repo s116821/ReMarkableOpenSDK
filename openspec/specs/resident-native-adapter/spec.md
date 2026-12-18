@@ -1,7 +1,8 @@
 # resident-native-adapter Specification
 
 ## Purpose
-TBD - created by archiving change integrate-resident-native-adapter. Update Purpose after archive.
+Define how the SDK connects to a supervised editor, verifies the selected page and its order, captures a source and requests an adjacent page within the active adapter's limits.
+
 ## Requirements
 ### Requirement: Resident protocol correspondence
 The SDK SHALL bound and version every resident control frame, bind it to the
@@ -298,3 +299,22 @@ The supervised Qt editor SHALL accept a pending label only for a matching active
 
 - **WHEN** the selected page differs, the editor is ambiguous or the header cannot fit the label
 - **THEN** the plugin refuses the display and leaves the document untouched
+
+### Requirement: Supervised editor notebook capacity
+
+The supervised Qt editor SHALL accept up to 256 original pages for insertion and represent up to 257 pages for selection observation, reconciliation and source capture. It SHALL maintain complete ordered identities, existing deadlines, frame bounds and refusal on inconsistent evidence. Older native record readers and pre-v4 messages SHALL retain their prior limits.
+
+#### Scenario: Insert within a longer notebook
+
+- **WHEN** the supervised editor admits an insertion into a notebook of 17 through 256 pages
+- **THEN** the edit can proceed with the full original order and succeeds only with one new target immediately after the source and every original still in order
+
+#### Scenario: Revisit the enlarged order
+
+- **WHEN** the editor observes or captures the selected page after insertion into a 256-page notebook
+- **THEN** the matching client can read all 257 page IDs and reject any mismatched capture
+
+#### Scenario: No room to insert
+
+- **WHEN** another insertion is requested with 257 existing pages
+- **THEN** refuse before calling the editor mutation

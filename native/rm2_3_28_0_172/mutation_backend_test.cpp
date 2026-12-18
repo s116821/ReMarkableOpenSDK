@@ -671,7 +671,7 @@ int main(int argc,char **argv){
         if(mode==4){r.facts.order.clear();for(int i=1;i<=17;++i)r.facts.order.push_back(QByteArray(16,char(i)));r.facts.page=r.facts.order[0];r.target=QByteArray(16,80);}
         check(!mutationConfig(r,deadline),"invalid or unsupported request refuses conversion");
     }
-    for(const QByteArray mode:{"normal","unknown","before-dispatch","executor-refusal","capacity","deadline","disconnect","destroy","selection-disabled","editor","editor-other-id","editor-no-permission","editor-unready"}){
+    for(const QByteArray mode:{"normal","unknown","before-dispatch","executor-refusal","capacity","deadline","disconnect","destroy","selection-disabled","editor","editor-long","editor-full","editor-other-id","editor-no-permission","editor-unready"}){
         if (hosted && mode == "editor") continue;
         QTemporaryDir directory;check(directory.isValid(),"owned directory");auto c=endpointConfig(directory.path());
         unsigned starts=0;reader_insertion_entry::Config frozen;QByteArray nonce;reader_insertion_entry::Permit permit;
@@ -685,9 +685,25 @@ int main(int argc,char **argv){
         xofm::libs::library::DocumentController controller;
         std::unique_ptr<resident::EditorInsertion> job;
         const bool editor = mode.startsWith("editor");
+        auto editorConfig = *config;
+        auto call = original;
+        if (mode == "editor-long" || mode == "editor-full") {
+            auto &request = editorConfig.request;
+            const int count = mode == "editor-long" ? 256 : 257;
+            request.expectedPages.clear();
+            call.facts.order.clear();
+            for (int i = 1; i <= count; ++i) {
+                const auto id = QStringLiteral("20000000-0000-0000-0000-%1").arg(i, 12, 10, QLatin1Char('0'));
+                request.expectedPages.append(id);
+                call.facts.order.push_back(QUuid(id).toRfc4122());
+            }
+            request.sourceIndex = count / 2;
+            request.sourcePageId = request.expectedPages[request.sourceIndex];
+            call.facts.page = call.facts.order[request.sourceIndex];
+        }
         if (editor) {
             view = std::make_unique<EditorView>();
-            prepareEditor(*view, library, controller, *config, mode != "editor");
+            prepareEditor(*view, library, controller, editorConfig, mode == "editor-other-id");
             library.facade.ready = mode != "editor-unready";
         }
         resident::Endpoint server(c,[&](auto lease){
@@ -702,18 +718,18 @@ int main(int argc,char **argv){
         peer.connectToServer(c.directory+"/sdk.sock");until([&]{return peer.state()==QLocalSocket::ConnectedState;});
         resident::Frame hello;hello.runtime=c.runtime;hello.client=QByteArray(16,5);hello.server=QByteArray(16,0);hello.operation=QByteArray(16,6);
         check(peer.write(resident::encode(hello))>0,"hello sent");const auto ready=receive(peer);
-        auto call=original;call.runtime=ready.runtime;call.client=ready.client;call.server=ready.server;call.sequence=1;
+        call.runtime=ready.runtime;call.client=ready.client;call.server=ready.server;call.sequence=1;
         if(mode=="selection-disabled"){call.kind=3;call.target=call.facts.order[2];}
         check(peer.write(resident::encode(call))>0,"mutation sent");
         if (editor) {
             const auto reply = receive(peer);
-            const int expectedCalls = mode == "editor-no-permission" || mode == "editor-unready" ? 0 : 1;
+            const int expectedCalls = mode == "editor-no-permission" || mode == "editor-unready" || mode == "editor-full" ? 0 : 1;
             check(controller.calls == expectedCalls && !starts, "controller dispatch follows host permission");
             check(reply.requestDigest == resident::fingerprint(call) && reply.operation == call.operation &&
                   reply.sequence == call.sequence, "response on the same editor request");
             auto expected = call.facts.order;
-            expected.insert(expected.begin() + config->request.sourceIndex + 1, call.target);
-            if (mode == "editor") {
+            expected.insert(expected.begin() + editorConfig.request.sourceIndex + 1, call.target);
+            if (mode == "editor" || mode == "editor-long") {
                 check(reply.kind == 1 && reply.target == call.target && reply.facts.document == call.facts.document &&
                       reply.facts.order == expected, "middle insertion preserves the original pages");
                 auto followup = [&](quint8 kind, quint64 sequence) {
@@ -742,8 +758,8 @@ int main(int argc,char **argv){
             } else if (mode == "editor-other-id") {
                 check(reply.kind == 4 && job->unresolved(), "other inserted ID keeps the edit unsettled");
             } else {
-                check(reply.kind == 3 && view->document.pages == config->request.expectedPages,
-                      "missing permission or unready facade leaves the document unchanged");
+                check(reply.kind == 3 && view->document.pages == editorConfig.request.expectedPages,
+                      "a refused insert leaves the document unchanged");
             }
         } else if(mode=="selection-disabled"){
             const auto reply=receive(peer);check(reply.kind==3&&reply.rejection==0&&!starts,"unqualified selection is unsupported without insertion dispatch");

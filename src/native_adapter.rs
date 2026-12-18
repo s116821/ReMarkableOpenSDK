@@ -21,6 +21,11 @@ pub const MAX_FRAME: usize = 65_536;
 /// Largest payload; only source/visual image replies may exceed MAX_FRAME.
 pub const MAX_CAPTURE_FRAME: usize = MAX_CAPTURE_PNG + MAX_FRAME;
 pub const MAX_PAGES: usize = 2_048;
+/// Maximum original order admitted for insertion by the supervised Qt editor.
+pub const MAX_EDITOR_ORIGINAL_PAGES: usize = 256;
+/// Maximum editor capture order, including the page added by an insertion.
+pub const MAX_EDITOR_CAPTURE_PAGES: usize = MAX_EDITOR_ORIGINAL_PAGES + 1;
+const MAX_LEGACY_CAPTURE_PAGES: usize = 17;
 const MAGIC: &[u8; 4] = b"RSDK";
 
 /// One-use launch admission for an independently verified native artifact.
@@ -604,6 +609,14 @@ impl HistoricalFrame {
     }
 }
 
+fn capture_order_limit(revision: u16) -> usize {
+    if revision >= 4 {
+        MAX_EDITOR_CAPTURE_PAGES
+    } else {
+        MAX_LEGACY_CAPTURE_PAGES
+    }
+}
+
 fn validate_order(order: &[Uuid]) -> Result<()> {
     if order.is_empty()
         || order.len() > MAX_PAGES
@@ -756,7 +769,7 @@ impl Frame {
                         w.ink_rect(*region)?;
                     }
                     Command::CaptureSource(expected) => {
-                        if expected.order.len() > 17 {
+                        if expected.order.len() > capture_order_limit(revision) {
                             return Err(ProtocolError::InvalidOrder);
                         }
                         w.u8(5);
@@ -858,6 +871,9 @@ impl Frame {
                         w.facts(facts);
                     }
                     Reply::Captured(capture) => {
+                        if capture.before().order().len() > capture_order_limit(revision) {
+                            return Err(ProtocolError::InvalidOrder);
+                        }
                         w.u8(7);
                         w.facts(capture.before());
                         w.facts(capture.after());
@@ -1080,7 +1096,7 @@ impl Frame {
                 }
                 5 if revision >= 3 => {
                     let expected = r.facts()?;
-                    if expected.order.len() > 17 {
+                    if expected.order.len() > capture_order_limit(revision) {
                         return Err(ProtocolError::InvalidOrder);
                     }
                     Command::CaptureSource(expected)
@@ -1176,6 +1192,11 @@ impl Frame {
                     7 if revision >= 3 => {
                         let before = r.facts()?;
                         let after = r.facts()?;
+                        if before.order().len() > capture_order_limit(revision)
+                            || after.order().len() > capture_order_limit(revision)
+                        {
+                            return Err(ProtocolError::InvalidOrder);
+                        }
                         let dimensions = [r.u32()?, r.u32()?];
                         let dpr = f64::from_bits(r.u64()?);
                         if r.u8()? != 1 {
