@@ -535,7 +535,8 @@ public:
             if (!previous || previous == current || !nativeClass(previous, "SceneView") ||
                 !watchMany(previous, {"parent", "document", "controller", "pageId", "pageStatus"})) return refuse();
             QPointer<QObject> neighbor = object(previous, "controller");
-            if (!neighbor || neighbor == controller || !watch(neighbor, "pageId")) return refuse();
+            if (!neighbor || neighbor == controller ||
+                !watchMany(neighbor, {"pageId", "defaultPortraitBounds"})) return refuse();
             const int index = r.pageIndex - 1;
             QString previousId;
             if (!string(previous, "pageId", previousId) || previousId.isEmpty() || previousId == r.pageId)

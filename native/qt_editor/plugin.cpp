@@ -312,8 +312,7 @@ class EditorSession final : public QObject {
             return host && !QCoreApplication::closingDown();
         };
         if (lease->request().kind == 15) {
-            if (edit_ && edit_->unresolved()) return reject(4, "unresolved-edit");
-            if (draft_ && draft_->pending()) return reject(4, "pending-draft");
+            // Like Observe, this query neither consumes nor settles a prior edit.
             QPointer<EditorSession> self(this);
             QPointer<QQuickWindow> window = qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow());
             auto lines = previousInk(window, lease->request(), [&] {
