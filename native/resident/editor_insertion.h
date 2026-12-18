@@ -96,7 +96,7 @@ public:
             if (ms < 1 || !live()) return reject(3);
             using namespace rm2_3_28_0_172;
             auto reply = frame.kind == 5
-                ? captureReply(captureSource(window, frame.facts, live, ms))
+                ? captureReply(captureSource<reader_order::Profile::Editor>(window, frame.facts, live, ms))
                 : captureVisual(window, live, ms);
             if (peer && peer->admits(lease)) peer->finish(lease, std::move(reply));
             return true;
@@ -106,7 +106,7 @@ public:
             return reader_selected::observeCreationJoin(window, allowed, ms, {}, action);
         }};
         if (frame.kind == 1) {
-            if (!insert(view, endpoint, lease, std::move(permit))) return reject(3);
+            if (!insert(view, endpoint, lease, std::move(permit), reader_order::Profile::Editor)) return reject(3);
             return true;
         }
 
@@ -119,7 +119,8 @@ public:
         const auto sample = view.read(live, budget,
             [&](QObject *, QObject *document, QObject *, const QVariant &id,
                 const reader_selected::Observation &selected, const Permit &guard) {
-                order = rm2_3_28_0_172::observeOrder(engine, document, id, selected, guard);
+                order = rm2_3_28_0_172::observeOrder(engine, document, id, selected, guard,
+                                                     reader_order::Profile::Editor);
             });
         // observeOrder checks permission under the selection guard. Calling
         // host code after that guard expires could change the selected page.
@@ -164,16 +165,18 @@ private:
         return int(std::clamp<qint64>(ms.count(), 0, reader_selected::MaxObservationMs));
     }
 
-    bool insert(View view, Endpoint &endpoint, Endpoint::Lease lease, Permit permit) {
+    bool insert(View view, Endpoint &endpoint, Endpoint::Lease lease, Permit permit,
+                reader_order::Profile profile = reader_order::Profile::Legacy) {
         using Witness = reader_joined_creation::Witness;
         const auto &frame = lease->request();
         const QPointer<Endpoint> peer(&endpoint);
         if (!view.engine || !view.read || !permit || frame.message != 2 ||
             frame.kind != 1 || !validId(frame.operation) || !validId(frame.target) ||
-            frame.facts.order.size() > 16 || !validFacts(frame.facts)) return false;
+            frame.facts.order.size() > std::size_t(reader_order::originalLimit(profile)) || !validFacts(frame.facts)) return false;
 
         const auto uuid = [](const Id &id) { return QUuid::fromRfc4122(id).toString(QUuid::WithoutBraces); };
         reader_joined_creation::Request request;
+        request.profile = profile;
         request.documentId = uuid(frame.facts.document);
         request.sourcePageId = uuid(frame.facts.page);
         request.targetPageId = uuid(frame.target);

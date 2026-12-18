@@ -1,6 +1,6 @@
 #![cfg(feature = "native-adapter")]
-use remarkable_open_sdk::OperationId;
 use remarkable_open_sdk::native_adapter::*;
+use remarkable_open_sdk::{OperationId, PageKey, Uuid};
 use sha2::{Digest, Sha256};
 #[path = "support/resident_capture.rs"]
 mod support;
@@ -241,6 +241,78 @@ fn capture_roundtrip_bounded_fragments_and_original_history() {
     ordinary[..4].copy_from_slice(&len.to_be_bytes());
     assert!(Frame::decode(&ordinary[4..]).is_err());
 }
+fn capture_facts(count: usize) -> ReaderFacts {
+    let order: Vec<_> = (1..=count)
+        .map(|value| Uuid::parse(&format!("00000000-0000-0000-0000-{value:012x}")).unwrap())
+        .collect();
+    let document = Uuid::parse("00000000-0000-0000-0001-000000000000").unwrap();
+    ReaderFacts::new(
+        PageKey {
+            document,
+            page: order[count - 1],
+        },
+        order,
+    )
+    .unwrap()
+}
+
+#[test]
+fn capture_order_limit_depends_on_wire_revision() {
+    for count in [17, 18, MAX_EDITOR_CAPTURE_PAGES] {
+        let facts = capture_facts(count);
+        let mut request = request();
+        request.message = Message::Request(Command::CaptureSource(facts.clone()));
+        let reply = Frame {
+            message: Message::Response {
+                request_sha256: request.fingerprint().unwrap(),
+                reply: Reply::Captured(support::capture(facts, 2, 2)),
+            },
+            ..request.clone()
+        };
+        for frame in [request, reply] {
+            let mut bytes = frame.encode().unwrap();
+            assert_eq!(Frame::decode(&bytes[4..]).unwrap(), frame);
+            bytes[8..10].copy_from_slice(&3u16.to_be_bytes());
+            if count == 17 {
+                assert_eq!(HistoricalFrame::decode(&bytes).unwrap().encoded(), bytes);
+            } else {
+                assert_eq!(
+                    HistoricalFrame::decode(&bytes),
+                    Err(ProtocolError::InvalidOrder)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn capture_rejects_orders_above_editor_capacity_and_drift_at_the_end() {
+    let mut request = request();
+    let over_capacity = capture_facts(MAX_EDITOR_CAPTURE_PAGES + 1);
+    request.message = Message::Request(Command::CaptureSource(over_capacity.clone()));
+    assert_eq!(request.encode(), Err(ProtocolError::InvalidOrder));
+
+    let facts = capture_facts(MAX_EDITOR_CAPTURE_PAGES);
+    let capture = support::capture(facts.clone(), 2, 2);
+    let mut changed_order = facts.order().to_vec();
+    let last = changed_order.len() - 1;
+    changed_order.swap(last - 1, last);
+    let changed = ReaderFacts::new(facts.page(), changed_order).unwrap();
+    for (before, after) in [(over_capacity.clone(), over_capacity), (facts, changed)] {
+        assert_eq!(
+            HistoricalCapture::new(
+                before,
+                after,
+                capture.dimensions(),
+                capture.device_pixel_ratio(),
+                capture.png().to_vec(),
+                capture.sha256(),
+            ),
+            Err(ProtocolError::InvalidOrder)
+        );
+    }
+}
+
 #[test]
 fn malformed_images_metadata_and_after_source_are_refused() {
     let Message::Response {

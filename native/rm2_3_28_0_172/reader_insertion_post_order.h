@@ -67,7 +67,7 @@ inline Result observe(QQmlEngine *engine,QObject *document,const QVariant &actua
             const bool allowed=permission();
             return allowed && alive();
         };
-        if(!frozen.valid() || frozen.expectedPages.size()>16)return refuse("request");
+        if(!frozen.valid() || frozen.expectedPages.size()>reader_order::originalLimit(frozen.profile))return refuse("request");
         QStringList expected=frozen.expectedPages;
         expected.insert(frozen.sourceIndex+1,frozen.targetPageId);
         const bool sourceSelected=selection.pageId==frozen.sourcePageId && selection.pageIndex==frozen.sourceIndex;

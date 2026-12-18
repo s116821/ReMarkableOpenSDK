@@ -599,8 +599,12 @@ The resident read-only route now accepts revision-3 `CaptureSource` requests.
 order samples inside both guarded source callbacks. Partial PNG encoding stays
 private; final owner loss, cancellation or reentry prevents publication. The
 producer retains its lifetime guard through byte extraction and digest checking.
-Its explicit 17-page bound includes the post-insertion representation; this
-extension still needs native qualification.
+The supervised Qt editor and its matching revision 4 client accept up to
+256 original pages for insertion. Observation, capture and reconciliation
+allow 257 so the result can be reopened. A further insert is refused before
+dispatch. The fixed-layout adapters and revision 3 capture messages retain
+the 17-page capture limit. A larger order still has to meet the existing
+deadline on the tablet.
 
 `HistoricalCapture` carries the bounded PNG, two historical source samples,
 dimensions, DPR, digest and named procedure. The Rust constructor fully decodes
