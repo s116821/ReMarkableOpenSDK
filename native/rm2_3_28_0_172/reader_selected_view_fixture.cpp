@@ -67,9 +67,10 @@ class LibraryFacade : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool isReady READ isReady NOTIFY readyChanged)
 public:
-    QPointer<QObject> result;
-    bool isReady() const { return true; }
-    Q_INVOKABLE QObject *entryForId(const entry::Id &) { return result; }
+    QPointer<QmlEntryWrapper> result;
+    bool ready = true;
+    bool isReady() const { return ready; }
+    Q_INVOKABLE QmlEntryWrapper *entryForId(const entry::Id &) { return result; }
 signals:
     void readyChanged(bool);
 };

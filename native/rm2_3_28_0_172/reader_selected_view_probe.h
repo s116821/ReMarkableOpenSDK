@@ -597,9 +597,9 @@ inline Observation observeCreationJoin(QQuickWindow *window,
     QPointer<QObject> controller, facade;
     const Observation result = [&]() -> Observation {
         QQmlComponent component(engine);
-        component.setData(QByteArrayLiteral("import QtQml\nimport xofm.libs.library\n"
-            "QtObject { readonly property QtObject observedController: DocumentController\n"
-            "  readonly property QtObject observedFacade: typeof Library === 'undefined' ? null : Library }"),
+        component.setData(QByteArrayLiteral("import QtQml\nimport xofm.libs.library as LibraryApi\n"
+            "QtObject { readonly property QtObject observedController: LibraryApi.DocumentController\n"
+            "  readonly property QtObject observedFacade: typeof LibraryApi.Library === 'undefined' ? null : LibraryApi.Library }"),
             QUrl::fromLocalFile(QStringLiteral("/__reader_creation_join_fixed_helper__.qml")));
         if (!allowed()) return refuse("creation-preparation-refused");
         if (component.status() != QQmlComponent::Ready)
@@ -610,8 +610,7 @@ inline Observation observeCreationJoin(QQuickWindow *window,
         const QVariant value = helper->property("observedController");
         controller = value.metaType().flags().testFlag(QMetaType::PointerToQObject)
             ? value.value<QObject *>() : nullptr;
-        if (!controller || !allowed()) return refuse("creation-preparation-refused");
-        if (!helper) return refuse("creation-preparation-refused");
+        if (!controller || !allowed() || !helper) return refuse("creation-preparation-refused");
         facade = helper->property("observedFacade").value<QObject *>();
         delete helper.data(); // Remove the owned binding before notification guards.
         if (!controller || !allowed()) return refuse("creation-preparation-refused");

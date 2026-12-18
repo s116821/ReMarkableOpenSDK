@@ -389,7 +389,7 @@ int main(int argc,char **argv){
         if(mode==4){r.facts.order.clear();for(int i=1;i<=17;++i)r.facts.order.push_back(QByteArray(16,char(i)));r.facts.page=r.facts.order[0];r.target=QByteArray(16,80);}
         check(!mutationConfig(r,deadline),"invalid or unsupported request refuses conversion");
     }
-    for(const QByteArray mode:{"normal","unknown","before-dispatch","executor-refusal","capacity","deadline","disconnect","destroy","selection-disabled","editor","editor-other-id","editor-no-permission"}){
+    for(const QByteArray mode:{"normal","unknown","before-dispatch","executor-refusal","capacity","deadline","disconnect","destroy","selection-disabled","editor","editor-other-id","editor-no-permission","editor-unready"}){
         if (hosted && mode == "editor") continue;
         QTemporaryDir directory;check(directory.isValid(),"owned directory");auto c=endpointConfig(directory.path());
         unsigned starts=0;reader_insertion_entry::Config frozen;QByteArray nonce;reader_insertion_entry::Permit permit;
@@ -406,6 +406,7 @@ int main(int argc,char **argv){
         if (editor) {
             view = std::make_unique<EditorView>();
             prepareEditor(*view, library, controller, *config, mode != "editor");
+            library.facade.ready = mode != "editor-unready";
         }
         resident::Endpoint server(c,[&](auto lease){
             leaseDeadline=lease->deadline();
@@ -424,7 +425,7 @@ int main(int argc,char **argv){
         check(peer.write(resident::encode(call))>0,"mutation sent");
         if (editor) {
             const auto reply = receive(peer);
-            const int expectedCalls = mode == "editor-no-permission" ? 0 : 1;
+            const int expectedCalls = mode == "editor-no-permission" || mode == "editor-unready" ? 0 : 1;
             check(controller.calls == expectedCalls && !starts, "controller dispatch follows host permission");
             check(reply.requestDigest == resident::fingerprint(call) && reply.operation == call.operation &&
                   reply.sequence == call.sequence, "response on the same editor request");
@@ -460,7 +461,7 @@ int main(int argc,char **argv){
                 check(reply.kind == 4 && job->unresolved(), "other inserted ID keeps the edit unsettled");
             } else {
                 check(reply.kind == 3 && view->document.pages == config->request.expectedPages,
-                      "missing host permission refuses without changing the document");
+                      "missing permission or unready facade leaves the document unchanged");
             }
         } else if(mode=="selection-disabled"){
             const auto reply=receive(peer);check(reply.kind==3&&reply.rejection==0&&!starts,"unqualified selection is unsupported without insertion dispatch");

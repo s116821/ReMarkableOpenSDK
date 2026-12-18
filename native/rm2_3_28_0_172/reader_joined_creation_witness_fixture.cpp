@@ -14,7 +14,13 @@ struct Id {
 }
 Q_DECLARE_METATYPE(entry::Id)
 
-class QmlDocumentWrapper : public QObject {
+class QmlEntryWrapper : public QObject {
+    Q_OBJECT
+public:
+    using QObject::QObject;
+};
+
+class QmlDocumentWrapper : public QmlEntryWrapper {
     Q_OBJECT
     Q_PROPERTY(entry::Id id READ id CONSTANT)
     Q_PROPERTY(int pageCount READ pageCount NOTIFY pageCountChanged)
@@ -25,7 +31,7 @@ public:
     QString pageTemplate=QStringLiteral("owned-template");
     mutable std::function<void()> onRead;
     bool badRoundtrip=false, wrongCount=false;
-    explicit QmlDocumentWrapper(QObject *parent=nullptr):QObject(parent) {
+    explicit QmlDocumentWrapper(QObject *parent=nullptr):QmlEntryWrapper(parent) {
         for(int i=1;i<=8;++i) pages.append(QStringLiteral("10000000-0000-0000-0000-%1").arg(i,12,10,QLatin1Char('0')));
     }
     entry::Id id() const { read(); return key; }
