@@ -225,9 +225,14 @@ fn a_submitted_replacement_does_not_authorize_a_clear() {
     };
     let replacement = edit("caffè");
     assert!(!format!("{replacement:?}").contains("caffè"));
-    let ordinary = session()
+    let mut legacy = session();
+    let ordinary = legacy
         .begin(id1, Command::WaitForDraft(binding.clone()))
         .unwrap();
+    assert_eq!(
+        legacy.complete(&response(&ordinary, replacement.clone())),
+        Err(ProtocolError::WrongResponse)
+    );
     let request = client.begin(id1, wait(3..8)).unwrap();
     for wrong in [
         response(&ordinary, replacement.clone()),
