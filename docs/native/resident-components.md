@@ -111,6 +111,18 @@ Qt metadata describe the following methods used by the
 | `xofm::libs::library::DocumentController` | `bool addPageWithTemplateAndPageSize(entry::Id documentId, int insertIndex, QString templateName, QSizeF explicitPaperSize, QJSValue callback, QString pageUuid)` |
 | `QmlDocumentWrapper` | `QString templateForPage(int page)`, `QString idForPage(int page)`, `int pageForId(QString id)` |
 
+On 3.29.2.1, a real hold reached the editor but returned
+`stage=library selection=property-missing` before reading the page. Check the
+**declaring class** for each Qt member on the next firmware update.
+`DocumentController.library` exposes the backing `xofm::libs::library::Library`.
+Its Qt table has a `readyChanged` signal but no `isReady` property.
+`xofm::libs::library::qml::LibraryFacade` declares both the Boolean
+`isReady` property and `entryForId(entry::Id)`. The editor adapter checks the
+facade on the focused window's engine and requires the returned wrapper to
+match the selected document object. A matching ID alone is insufficient.
+The declarations establish the owner of the API. Verify the QML binding,
+selection and insertion on the tablet before claiming compatibility.
+
 On the next update, match the editor hashes to the builds under comparison.
 Check the ELF type and PIE flag separately from the Qt method records.
 Compare the declaring class, return type and ordered parameter types and
