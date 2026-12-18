@@ -200,6 +200,26 @@ impl Client {
         self.retire_on_error(result)
     }
 
+    /// Listen for either an ordinary draft or a changed span inside the saved suffix.
+    /// Pin a supporting editor first. Only `DraftSubmitted` needs acknowledgement.
+    pub fn start_wait_for_draft_or_replacement(
+        &mut self,
+        operation: OperationId,
+        binding: DraftBinding,
+        span: std::ops::Range<u16>,
+        deadline: Instant,
+        progress: &mut dyn FnMut() -> io::Result<()>,
+    ) -> std::result::Result<(), TransportError> {
+        let result = self.send_request(
+            operation,
+            Command::WaitForDraftOrReplacement { binding, span },
+            deadline,
+            |_, _| Ok(()),
+            progress,
+        );
+        self.retire_on_error(result)
+    }
+
     /// Check pending listener readability once, without waiting or exposing
     /// the descriptor. EOF and peer errors are also ready for completion.
     pub fn draft_ready(&mut self) -> std::result::Result<bool, TransportError> {

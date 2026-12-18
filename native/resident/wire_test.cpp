@@ -8,7 +8,7 @@ static void need(bool value) {++checks;if(!value){std::fprintf(stderr,"wire chec
 static QByteArray read(const QString &path) {QFile file(path);need(file.open(QIODevice::ReadOnly));return file.readAll();}
 int main(int argc,char **argv) {
     need(argc==2);const QString root=QString::fromLocal8Bit(argv[1]);
-    constexpr int vectorCount=33;
+    constexpr int vectorCount=35;
     for(int index=0;index<vectorCount;++index) {
         const auto stem=root+'/'+QStringLiteral("%1").arg(index,2,10,QChar('0'));
         const auto bytes=read(stem+".bin");const auto expectedHash=read(stem+".sha256");
@@ -48,6 +48,33 @@ int main(int argc,char **argv) {
         if(index==30 || index==32) {
             need(frame->kind==(index==30 ? 15 : 16));
             need(frame->requestDigest==read(root+(index==30 ? "/29.sha256" : "/31.sha256")));
+        }
+        if(index==33) {
+            const auto prefix=QByteArray::fromHex("c3a9").repeated(128)+"Q: ";
+            const auto original=QByteArray::fromHex("636166c3a9f09f9982");
+            need(frame->kind==14 && frame->facts.document==QByteArray::fromHex("0000000000000000000000000000000a"));
+            need(frame->facts.page==QByteArray::fromHex("00000000000000000000000000000002"));
+            need(frame->draft.key==0x05000004 && frame->draft.commit=="\n" && frame->draft.before=="Title\n\n");
+            need(frame->draft.after==prefix+original+"\nA: 4");
+            need(frame->draft.replaceStart==259 && frame->draft.replaceEnd==268);
+            need(bytes.right(4)==QByteArray::fromHex("0103010c"));
+            const auto refuse=[&](quint16 start,quint16 end) {
+                auto bad=*frame;bad.draft.replaceStart=start;bad.draft.replaceEnd=end;
+                need(encode(bad).isEmpty());
+                auto payload=bytes.mid(4).chopped(4);
+                detail::Writer range;range.number<quint16>(start);range.number<quint16>(end);
+                need(!decode(payload+range.bytes));
+            };
+            refuse(0,268);   // No unchanged prefix in the suffix.
+            refuse(259,259); // Empty replacement span.
+            refuse(263,268); // Start inside é.
+            refuse(259,267); // End inside the emoji.
+            refuse(258,259); // Whitespace-only original.
+        }
+        if(index==34) {
+            need(frame->kind==17 && frame->requestDigest==read(root+"/33.sha256"));
+            need(frame->draft.id==QByteArray::fromHex("00000000000000000000000000000025"));
+            need(frame->draft.revision==8 && frame->draft.text==QByteArray::fromHex("63616666c3a820e29895"));
         }
         for(qsizetype split=0;split<bytes.size();split+=bytes.size()>MaxFrame?65521:1) {
             Decoder decoder;auto first=decoder.feed(bytes.left(split));need(!first.error&&!first.frame&&first.consumed==split);

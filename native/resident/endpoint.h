@@ -175,7 +175,9 @@ public:
     // Waiting for a person is not a native operation. Retire the admission
     // deadline and retain only the request correlation on this one peer.
     bool waitForDraft(const Lease &lease) {
-        if (!admits(lease) || lease->request().kind != 10 || waiting_) return false;
+        if (!admits(lease) || waiting_) return false;
+        const auto kind = lease->request().kind;
+        if (kind != 10 && kind != 14) return false;
         timer_.stop();
         pending_->active_.store(false, std::memory_order_release);
         waiting_ = std::move(pending_);
@@ -185,7 +187,9 @@ public:
         return gui() && waiting_ && waiting_ == lease && liveSocket();
     }
     bool submitDraft(const Lease &lease, Frame reply) {
-        if (!waitingFor(lease) || (reply.kind != 12 && reply.kind != 3)) return false;
+        if (!waitingFor(lease)) return false;
+        const bool replacement = lease->request().kind == 14 && reply.kind == 17;
+        if (!replacement && reply.kind != 12 && reply.kind != 3) return false;
         waiting_.reset();
         return respond(lease, std::move(reply), std::chrono::steady_clock::now() +
             std::chrono::milliseconds(config_.operationBudgetMs));

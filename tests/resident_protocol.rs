@@ -196,6 +196,91 @@ fn only_the_issuing_session_can_acknowledge_its_pending_draft_once() {
 }
 
 #[test]
+fn a_submitted_replacement_does_not_authorize_a_clear() {
+    let binding = DraftBinding {
+        page: facts().page(),
+        key_combination: 0x05000004,
+        commit: String::new(),
+        before: "Title\n\n".into(),
+        after: "Q: café\nA: 4".into(),
+    };
+    let wait = |span| Command::WaitForDraftOrReplacement {
+        binding: binding.clone(),
+        span,
+    };
+    let mut client = session();
+    let id1 = OperationId(id(91));
+    for span in [0..8, 2..3, 3..3, 3..7, 7..8, 3..100] {
+        assert_eq!(
+            client.prepare(id1, wait(span)),
+            Err(ProtocolError::Malformed)
+        );
+    }
+
+    let submission = OperationId(id(92));
+    let edit = |text: &str| Reply::ReplacementSubmitted {
+        submission,
+        revision: 5,
+        text: text.into(),
+    };
+    let replacement = edit("caffè");
+    assert!(!format!("{replacement:?}").contains("caffè"));
+    let mut legacy = session();
+    let ordinary = legacy
+        .begin(id1, Command::WaitForDraft(binding.clone()))
+        .unwrap();
+    assert_eq!(
+        legacy.complete(&response(&ordinary, replacement.clone())),
+        Err(ProtocolError::WrongResponse)
+    );
+    let request = client.begin(id1, wait(3..8)).unwrap();
+    for wrong in [
+        response(&ordinary, replacement.clone()),
+        response(&request, edit("café")),
+    ] {
+        assert_eq!(client.complete(&wrong), Err(ProtocolError::WrongResponse));
+    }
+    let reply = response(&request, replacement.clone());
+    assert_eq!(client.complete(&reply), Ok(replacement));
+    assert_eq!(client.complete(&reply), Err(ProtocolError::WrongResponse));
+    let clear = Command::AcknowledgeDraft {
+        draft: submission,
+        retained: true,
+    };
+    assert_eq!(
+        client.prepare(OperationId(id(93)), clear),
+        Err(ProtocolError::WrongResponse)
+    );
+
+    // The same listener still offers a clear for an ordinary top insertion.
+    let next = client.begin(OperationId(id(94)), wait(3..8)).unwrap();
+    let draft = OperationId(id(95));
+    client
+        .complete(&response(
+            &next,
+            Reply::DraftSubmitted {
+                draft,
+                revision: 6,
+                text: "double that".into(),
+            },
+        ))
+        .unwrap();
+    assert_eq!(
+        client.prepare(OperationId(id(96)), wait(3..8)),
+        Err(ProtocolError::Busy)
+    );
+    client
+        .begin(
+            OperationId(id(96)),
+            Command::AcknowledgeDraft {
+                draft,
+                retained: true,
+            },
+        )
+        .unwrap();
+}
+
+#[test]
 fn every_fragment_boundary_and_coalesced_frames() {
     let frame = session()
         .begin(OperationId(id(30)), Command::InsertAfter(insertion()))

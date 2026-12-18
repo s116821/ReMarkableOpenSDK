@@ -19,16 +19,22 @@ namespace remarkable::resident {
 // text around the insertion, the shortcut and the visit check. No global filter.
 class FocusedSubmission final : public QObject {
 public:
+    struct Replacement {
+        QString leading, original, trailing;
+    };
     struct Binding {
         QString before, after;
         QKeyCombination key;
         QString commit;
         std::function<bool()> current;
+        // Text in the suffix before, within and after the nominated span.
+        std::optional<Replacement> replacement = std::nullopt;
     };
     struct Draft {
         QUuid operation;
         QString text;
         int revision;
+        bool replacement = false;
     };
     enum class Result { Preserved, Cleared, Unknown };
     using Submit = std::function<void(Draft)>;
@@ -108,12 +114,21 @@ private:
         return document_->toRawText().replace(QChar::ParagraphSeparator, QChar('\n'));
     }
 
-    QString insertion() const {
-        const auto size = document_->characterCount() - 1 - binding_.before.size() - binding_.after.size();
-        if (size <= 0 || size > 4096 || !caretAt(int(binding_.before.size() + size))) return {};
+    QString editedText(const QString &before, const QString &after) const {
+        const auto size = document_->characterCount() - 1 - before.size() - after.size();
+        if (size <= 0 || size > 4096 || !caretAt(int(before.size() + size))) return {};
         const QString text = plainText();
-        if (!text.startsWith(binding_.before) || !text.endsWith(binding_.after)) return {};
-        return text.mid(binding_.before.size(), size);
+        if (!text.startsWith(before) || !text.endsWith(after)) return {};
+        return text.mid(before.size(), size);
+    }
+
+    QString insertion() const {
+        return editedText(binding_.before, binding_.after);
+    }
+
+    static bool validText(const QString &text) {
+        return !text.trimmed().isEmpty() && !text.contains(QChar::Null) &&
+            text.isValidUtf16() && text.toUtf8().size() <= 4096;
     }
 
     bool matches(const QEvent &event) const {
@@ -129,7 +144,7 @@ private:
     }
 
     bool eventFilter(QObject *, QEvent *event) override {
-        if (retained_ || !matches(*event)) return false;
+        if (retained_ || replacementSent_ || !matches(*event)) return false;
         if (pending_) return !stale_ && ready();
         bool consumed = false;
         within([&](const Guard &guard) { consumed = capture(event, guard); });
@@ -139,14 +154,23 @@ private:
         if (!ready()) return false;
         if (event->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(event)->isAutoRepeat())
             return false;
+        const int revision = document_->revision();
         const auto text = insertion();
-        if (text.trimmed().isEmpty() || text.contains(QChar::Null) || !text.isValidUtf16() ||
-            text.toUtf8().size() > 4096 || !guard()) return false;
+        QString replacement;
+        if (const auto &span = binding_.replacement) {
+            replacement = editedText(binding_.before + span->leading, span->trailing);
+            if (replacement == span->original) replacement.clear();
+        }
+        const bool top = validText(text);
+        const bool replaced = validText(replacement);
+        if (top == replaced || !guard() || !document_ || document_->revision() != revision) return false;
         stale_ = false;
-        pending_ = Draft{QUuid::createUuid(), text, document_->revision()};
+        const Draft draft{QUuid::createUuid(), replaced ? replacement : text, revision, replaced};
+        if (replaced) replacementSent_ = true;
+        else pending_ = draft;
         event->accept();
         const auto publish = submit_;
-        publish(*pending_);
+        publish(draft);
         return true;
     }
 
@@ -156,6 +180,6 @@ private:
     Submit submit_;
     Scope scope_;
     std::optional<Draft> pending_;
-    bool stale_ = false, retained_ = false;
+    bool stale_ = false, retained_ = false, replacementSent_ = false;
 };
 } // namespace remarkable::resident

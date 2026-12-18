@@ -59,12 +59,20 @@ class SelectedDraft final : public QObject, public std::enable_shared_from_this<
         const auto key = config.key ? QKeyCombination::fromCombined(int(config.key)) : QKeyCombination{};
         FocusedSubmission::Binding binding{utf8(config.before), utf8(config.after), key, utf8(config.commit),
             [this, item] { return item && field_ == item && live(); }};
+        if (wait_->request().kind == 14) {
+            binding.replacement = FocusedSubmission::Replacement{
+                utf8(config.after.left(config.replaceStart)),
+                utf8(config.after.mid(config.replaceStart, config.replaceEnd - config.replaceStart)),
+                utf8(config.after.mid(config.replaceEnd))};
+        }
         auto publish = [this](FocusedSubmission::Draft draft) {
             Frame result;
-            result.kind = 12;
-            result.draft.id = issued_ = draft.operation.toRfc4122();
+            result.kind = draft.replacement ? 17 : 12;
+            result.draft.id = draft.operation.toRfc4122();
             result.draft.revision = quint32(draft.revision);
             result.draft.text = draft.text.toUtf8();
+            if (draft.replacement) expired_ = true;
+            else issued_ = result.draft.id;
             if (!endpoint_->submitDraft(wait_, std::move(result))) expired_ = true;
         };
         auto scoped = [owner = weak_from_this(), item](const FocusedSubmission::Action &action) {
@@ -255,7 +263,8 @@ class EditorSession final : public QObject {
         const auto allowed = [host = QPointer<EditorSession>(this)] {
             return host && !QCoreApplication::closingDown();
         };
-        if (lease->request().kind == 10 || lease->request().kind == 12 || lease->request().kind == 13) {
+        if (lease->request().kind == 10 || lease->request().kind == 12 ||
+            lease->request().kind == 13 || lease->request().kind == 14) {
             if (edit_ && edit_->unresolved()) return reject(4, "unresolved-edit");
             auto *owner = endpoint_.connectionOwner(lease);
             if (!owner || (draft_ && draft_->pending())) return reject(4, "pending-draft");

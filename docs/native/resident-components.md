@@ -217,6 +217,20 @@ journal. A negative receipt preserves the text. `DraftCleared` confirms the
 in-memory edit only. Check the saved page separately. Reconcile preserved or
 uncertain edits before offering that draft again.
 
+To accept an edit to an earlier question as well, pin an editor with
+`WaitForDraftOrReplacement` support. Call `start_wait_for_draft_or_replacement`
+with that same binding and a half-open UTF-8 byte range into `after`. For
+`Q: café\nA: 4`, pass `3..8` to identify just `café`. Select the range from
+the known turn, including its revision, before starting the wait. The range
+must start after at least one byte and cover nonblank text.
+
+Finish the wait as usual. Handle `DraftSubmitted` as above. For
+`ReplacementSubmitted`, the field already contains the edit. Keep its
+submission ID, revision and text with the original turn. Do not acknowledge
+it for removal. Only the explicit shortcut at the end of the replacement
+submits it, and the rest of the field must match. A returned replacement
+does not prove a disk save or authorize using the text for training.
+
 The hosted check uses a Qt Quick TextEdit and test shortcuts. It does not
 establish the field type or either keyboard's behavior on a physical tablet.
 

@@ -217,6 +217,27 @@ fn export_vectors() -> Result<(), Box<dyn std::error::Error>> {
         ),
         (Command::InsertText(span.clone()), Reply::TextInserted),
         (Command::RemoveText(span), Reply::TextRemoved),
+        (
+            Command::WaitForDraftOrReplacement {
+                binding: DraftBinding {
+                    page: PageKey {
+                        document: id(10),
+                        page: id(2),
+                    },
+                    key_combination: 0x05000004,
+                    commit: "\n".into(),
+                    before: "Title\n\n".into(),
+                    after: format!("{}Q: café🙂\nA: 4", "é".repeat(128)),
+                },
+                // The prefix is 259 UTF-8 bytes. The replaced text is nine bytes.
+                span: 259..268,
+            },
+            Reply::ReplacementSubmitted {
+                submission: OperationId(id(37)),
+                revision: 8,
+                text: "caffè ☕".into(),
+            },
+        ),
     ] {
         let request = Frame {
             scope: frames[1].scope.clone(),
