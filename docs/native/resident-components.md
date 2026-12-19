@@ -78,7 +78,33 @@ off-device. Neither check substitutes for installed feature acceptance.
 | Existing neighbor | On 3.29.2.1 a witnessed forward turn in a two-page notebook updated its saved page UUID. The pointer persisted after exit to **My files**. The SDK's [Next contract](../../src/navigation.rs) requires an existing adjacent target. |
 | Stock last-page creation | On December 9, two stock swipes from a one-page notebook on 3.29.2.1 left page 2 visibly open. The saved order added exactly one adjacent UUID. The saved selection and index agreed, the original ink digest matched, and the new Blank page had a regular 424-byte scene. In an off-tablet check, Buddy recognized the original saved scene as ink, refused it as a blank destination, and accepted the adjacent saved scene as blank. [Buddy scene parser](https://github.com/s116821/ReMarkableBuddies/blob/fb9b7c47b006c86a3939f5c4a8dafb60b80377dd/src/device/native_text.rs#L372-L385) |
 | Middle insertion | The signed 3.28.0.172 Buddy trial inserted and wrote one adjacent note page in an annotated PDF, preserving the five original pages. The new firmware has no qualified SDK middle-insertion result. |
-| Installed Buddy on 3.29.2.1 | The 3.28 package refused this firmware before transfer. The signed [pre1 preview](https://github.com/s116821/ReMarkableBuddies/actions/runs/48610307073) started successfully. On [pre3](https://github.com/s116821/ReMarkableBuddies/actions/runs/48965885312), the service received the hold on page 1 and stopped at the unbound neighbor before navigation or a model call. The [updated Buddy logic](https://github.com/s116821/ReMarkableBuddies/pull/527) recognizes the new order when supplied. The [stock swipe](https://github.com/s116821/ReMarkableBuddies/blob/50e2e3c38081c23f87910f8ca412b0ce5a7038ff/src/device/stock_notebook.rs#L219-L231) can only append at the end. The running app still needs access to the editor’s [page creation method](#editor-compatibility). |
+| Early 3.29.2.1 previews | The 3.28 package refused this firmware before transfer. The signed [pre1 preview](https://github.com/s116821/ReMarkableBuddies/actions/runs/48610307073) started successfully. On [pre3](https://github.com/s116821/ReMarkableBuddies/actions/runs/48965885312), the service received the hold on page 1 and stopped at the unbound neighbor before navigation or a model call. The [updated Buddy logic](https://github.com/s116821/ReMarkableBuddies/pull/527) recognizes the new order when supplied. The [stock swipe](https://github.com/s116821/ReMarkableBuddies/blob/50e2e3c38081c23f87910f8ca412b0ce5a7038ff/src/device/stock_notebook.rs#L219-L231) can only append at the end. The later [Qt plugin](#development-plugin-for-an-opted-in-editor) uses the document controller. |
+| Native append on 3.29.2.1 | A lower-right hold in a one-page notebook created and selected page 2 before the model request. The source ink stayed intact. [Hardware result and remaining checks](#native-append-on-32921) |
+
+#### Native append on 3.29.2.1
+
+On December 19, 2026, a signed Buddy development package
+(`0.83.0_pre13-r0`, [build inputs](https://github.com/s116821/ReMarkableBuddies/tree/cdff7418d84254397648a5f706119be08a150823),
+[CI build](https://github.com/s116821/ReMarkableBuddies/actions/runs/50380336351))
+used [SDK v0.21.1](https://github.com/s116821/ReMarkableOpenSDK/releases/tag/v0.21.1)
+and its matching Qt editor plugin on an RM2. The first hold canceled during
+capture. The next hold completed source observation and capture, then
+`InsertAfter` added one page. Buddy confirmed the new selection before
+calling the model. The original ink digest matched. Handwriting recognition
+failed, and the user saw the error on the new page.
+
+After an update, locate the first failed step in the same request:
+
+| Last result | What to check next |
+| --- | --- |
+| `Observe` failed | Check the [Qt object that owns the property](#editor-compatibility) before changing insertion code. |
+| `InsertAfter` succeeded | Check the new UUID in the page order and read the selection independently. |
+| The intended page opened and the model request started | Check the recognized question, visible answer and saved exchange separately. |
+
+Middle insertion, page reuse, successful question answering, PDF insertion
+and automatic recovery remain unverified on 3.29.2.1.
+
+#### Consumer checks
 
 The 3.29 port exposed two checks in Buddy’s own code.
 
@@ -120,8 +146,8 @@ Its Qt table has a `readyChanged` signal but no `isReady` property.
 `isReady` property and `entryForId(entry::Id)`. The editor adapter checks the
 facade on the focused window's engine and requires the returned wrapper to
 match the selected document object. A matching ID alone is insufficient.
-The declarations establish the owner of the API. Verify the QML binding,
-selection and insertion on the tablet before claiming compatibility.
+The [facade correction](https://github.com/s116821/ReMarkableOpenSDK/pull/91)
+preceded the successful [native append](#native-append-on-32921).
 
 On the next update, match the editor hashes to the builds under comparison.
 Check the ELF type and PIE flag separately from the Qt method records.
@@ -129,9 +155,8 @@ Compare the declaring class, return type and ordered parameter types and
 names. The last argument matters because the SDK supplies the new page UUID
 along with the insertion index immediately after the source.
 
-These declarations alone cannot show that Buddy can reach the live controller
-or that the editor accepts the UUID. Verify those behaviors in the
-[middle insertion test](#qualify-the-next-firmware-update).
+Verify controller access and UUID acceptance on each changed editor build
+with the [middle insertion test](#qualify-the-next-firmware-update).
 
 #### Using the document controller from a Qt host
 
@@ -186,10 +211,9 @@ prevents a second insertion while reads remain available. The parent still
 owns the durable operation journal and verification of actual selection.
 
 A normal application start without the plugin request creates no endpoint.
-This build changes no startup configuration. On 3.29.2.1 the signed Buddy
-preview started the editor and received a hold on a one-page notebook. Its
-first Observe returned `UnknownIdentity` before any insertion request.
-Page creation, selection, writing and recovery still need a physical result.
+This build changes no startup configuration. An early signed preview on
+3.29.2.1 received a hold, but its first `Observe` returned `UnknownIdentity`
+before any insertion request.
 
 If this happens after an update, check the supervised editor's `stderr.log`
 for `Buddy editor` at the time of the hold. For up to 64 refusals per process, the plugin records the failing
@@ -345,9 +369,8 @@ executable independently before reusing a paired startup and recovery profile.
 The stock `xochitl.service` unit and its `xochitl-service-override.conf` drop-in
 both matched the previous policy byte for byte. The signed Buddy preview
 `0.79.0_pre10-r0` requires `3.28.0.172`, so installation stopped before transfer.
-The stock document and page settings were checked on `3.29.2.1` as described
-below. SDK selection at the moment of a Buddy request, source capture,
-adjacent-page insertion and answer display still need hardware validation.
+See [saved page state](#saved-page-state-and-live-selection) for stock behavior
+and [native append](#native-append-on-32921) for the later installed test.
 
 The six ARM Linux libraries in Buddy’s 3.28 baseline all changed on 3.29.2.1.
 A December 4 comparison of the tablet’s libraries against Buddy v0.79.5
@@ -360,10 +383,8 @@ A separate December 8 static ELF check examined the page-creation library from
 the signed Buddy preview `0.79.0_pre10-r0`. On RM2 firmware `3.29.2.1`, all 10
 required shared libraries were present under their expected names and supplied
 all 357 strong imports and 22 required symbol-version entries. This establishes
-static link coverage. Page creation on `3.29.2.1` still needs a qualified SDK
-implementation. It must demonstrate that `InsertAfter` creates exactly one
-adjacent page in the open notebook and that the stock editor selects that page
-with the source ink intact.
+static link coverage only. The later [native append](#native-append-on-32921)
+used a different adapter.
 [SDK insertion and selection contract](../../src/native_adapter.rs)
 
 On December 4, the tablet's `os-release` reported firmware `IMG_VERSION=3.29.2.1`
@@ -445,8 +466,8 @@ driver supplies no units-per-millimeter value.
 
 The udev record for `pt_mt` classified it as a touchscreen. It contained no
 calibration matrix or multitouch X/Y range overrides. The stock UI service and
-its drop-in declared no Qt touch transform or input backend. Which corner the
-running UI assigns to a physical touch still needs an on-screen check.
+its drop-in declared no Qt touch transform or input backend. The installed
+[Buddy trial](#native-append-on-32921) received the lower-right hold.
 
 ### Standard framebuffer on 3.29.2.1
 
@@ -523,7 +544,8 @@ saved scene matched the November 25 digest. The 1404 × 1872 render contained
 all 28 strokes, and visual inspection confirmed the circled expression, the
 separate question and the arrow connecting them. For future firmware updates,
 reuse the renderer to check saved ink independently of the gesture-time screen
-capture. The latter still needs verification on `3.29.2.1`.
+capture. The [installed trial](#native-append-on-32921) completed that capture.
+The accuracy of the captured image still needs a visual comparison.
 
 ## Source provenance
 
