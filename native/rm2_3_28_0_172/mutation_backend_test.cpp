@@ -333,10 +333,11 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
             std::fflush(stdout);
             return;
         }
-        if (count == 1 && (byte == 'W' || byte == 'X')) {
-            check(field->property("text").toString() == headedText, "preceding draft was cleared");
-            field->setWidth(byte == 'W' ? 360 : 1);
-            const QString draft = QStringLiteral("next question");
+        if (count == 1 && (byte == 'W' || byte == 'X' || byte == 'Y')) {
+            if (byte == 'Y') checkHeadedEditor();
+            else check(field->property("text").toString() == headedText, "preceding draft was cleared");
+            field->setWidth(byte == 'X' ? 1 : 360);
+            const QString draft = byte == 'Y' ? QStringLiteral("different question") : QStringLiteral("next question");
             expectedText = heading + draft + history;
             expectedCaret = int(heading.size() + draft.size());
             field->setProperty("text", expectedText);
@@ -721,6 +722,16 @@ void hostedEditor(const QString &root, const resident::Frame &original, int sour
             return output.contains("Buddy editor accepted the page subscription (field attached)");
         }, "arm the pending draft wait", 5000);
     };
+    const auto acknowledgeDraft = [&](const resident::Frame &draft) {
+        auto receipt = ack;
+        receipt.sequence = ++pendingWait.sequence;
+        receipt.operation = QByteArray(16, char(50 + receipt.sequence));
+        receipt.draft.id = draft.draft.id;
+        check(peer.write(resident::encode(receipt)) > 0, "send retained draft receipt");
+        const auto reply = receive(peer);
+        check(reply.requestDigest == resident::fingerprint(receipt), "receipt matches the draft");
+        return reply.kind;
+    };
     for (const bool roomy : {true, false}) {
         inspectEditor(roomy ? 'W' : 'X', "pending-draft-ready\n");
         armPendingWait();
@@ -732,16 +743,31 @@ void hostedEditor(const QString &root, const resident::Frame &original, int sour
               draft.operation == pendingWait.operation && draft.draft.text == "next question" &&
               resident::validId(draft.draft.id) && draft.requestDigest == resident::fingerprint(pendingWait),
               "Submit yields one correlated draft regardless of presentation");
-        auto receipt = ack;
-        receipt.sequence = ++pendingWait.sequence;
-        receipt.operation = QByteArray(16, char(50 + receipt.sequence));
-        receipt.draft.id = draft.draft.id;
-        check(peer.write(resident::encode(receipt)) > 0, "acknowledge the retained draft as usual");
-        const auto clearedDraft = receive(peer);
-        check(clearedDraft.kind == 14 && clearedDraft.requestDigest == resident::fingerprint(receipt),
-              "progress wait preserves the usual acknowledgement");
+        check(acknowledgeDraft(draft) == 14, "progress wait preserves the usual acknowledgement");
         inspectEditor('C', "pending-draft-cleared\n");
     }
+    // Lose focus between Submit and durable retention. No removal was attempted.
+    inspectEditor('W', "pending-draft-ready\n");
+    armPendingWait();
+    inspectEditor('T', "pending-draft-submitted\n");
+    const auto retained = receive(peer);
+    check(retained.kind == 12 && retained.draft.text == "next question", "first draft arrived");
+    inspectEditor('B', "field-unfocused\n");
+    check(acknowledgeDraft(retained) == 13, "lost focus preserves the retained question");
+    inspectEditor('F', "field-refocused\n");
+    pendingWait.kind = 10;
+    armPendingWait();
+    inspectEditor('T', "pending-draft-submitted\n");
+    inspectEditor('Y', "pending-draft-ready\n");
+    inspectEditor('T', "pending-draft-submitted\n");
+    const auto fresh = receive(peer);
+    check(fresh.kind == 12 && fresh.draft.text == "different question" &&
+          fresh.draft.id != retained.draft.id && fresh.requestDigest == resident::fingerprint(pendingWait),
+          "repeat consumed and only the new question delivered");
+    check(acknowledgeDraft(retained) == 3, "old receipt cannot clear the new question");
+    check(acknowledgeDraft(fresh) == 14, "fresh receipt clears only the new question");
+    inspectEditor('C', "pending-draft-cleared\n");
+    pendingWait.kind = 17;
     armPendingWait();
     inspectEditor('V', "pending-label-visible\n");
     peer.disconnectFromServer();
