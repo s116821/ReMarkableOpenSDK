@@ -238,8 +238,11 @@ Monitor socket readiness alongside other input with `draft_ready` and call
 Retain the submitted text durably before acknowledging its draft ID on that
 connection with `AcknowledgeDraft` and `retained: true`. Use the normal mutation
 journal. A negative receipt preserves the text. `DraftCleared` confirms the
-in-memory edit only. Check the saved page separately. Reconcile preserved or
-uncertain edits before offering that draft again.
+in-memory edit only. Check the saved page separately. After a retained
+`DraftPreserved`, verify the saved request and the current page and history
+before starting a new draft wait. The editor consumes a repeat of that text
+and keeps listening for a different question. Only the new draft's receipt
+can clear it. A removal with an unknown outcome still blocks the boundary.
 
 To accept an edit to an earlier question as well, pin an editor with
 `WaitForDraftOrReplacement` support. Call `start_wait_for_draft_or_replacement`

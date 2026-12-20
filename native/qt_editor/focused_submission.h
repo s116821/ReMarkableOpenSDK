@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QCryptographicHash>
 #include <QGuiApplication>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
@@ -29,6 +30,7 @@ public:
         std::function<bool()> current;
         // Text in the suffix before, within and after the nominated span.
         std::optional<Replacement> replacement = std::nullopt;
+        QByteArray preservedDigest = {};
     };
     struct Draft {
         QUuid operation;
@@ -37,6 +39,9 @@ public:
         bool replacement = false;
     };
     enum class Result { Preserved, Cleared, Unknown };
+    static QByteArray draftDigest(const QByteArray &text) {
+        return QCryptographicHash::hash(text, QCryptographicHash::Sha256);
+    }
     using Submit = std::function<void(Draft)>;
     using Guard = std::function<bool()>;
     using Action = std::function<void(const Guard &)>;
@@ -188,6 +193,12 @@ private:
                 event->accept();
                 return true;
             }
+        }
+        // Consume the shortcut without inserting a newline or ending the wait.
+        if (top && !binding_.preservedDigest.isEmpty() &&
+            draftDigest(text.toUtf8()) == binding_.preservedDigest) {
+            event->accept();
+            return true;
         }
         const Draft draft{QUuid::createUuid(), replaced ? replacement : text, revision, replaced};
         if (replaced) replacementSent_ = true;

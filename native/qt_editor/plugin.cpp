@@ -1,6 +1,7 @@
 // Explicit Qt generic plugin for a single supervised Reader session.
 #include <QFontMetricsF>
 #include <QGenericPlugin>
+#include <QHash>
 #include <QPainter>
 #include <QQuickPaintedItem>
 #include <QRect>
@@ -33,6 +34,7 @@ class SelectedDraft final : public QObject, public std::enable_shared_from_this<
     QPointer<QQuickItem> field_;
     std::shared_ptr<FocusedSubmission> listener_;
     Id issued_;
+    QByteArray preservedDigest_;
     bool expired_ = false;
 
     bool live() const {
@@ -70,6 +72,7 @@ class SelectedDraft final : public QObject, public std::enable_shared_from_this<
         const auto key = config.key ? QKeyCombination::fromCombined(int(config.key)) : QKeyCombination{};
         FocusedSubmission::Binding binding{utf8(config.before), utf8(config.after), key, utf8(config.commit),
             [this, item] { return item && field_ == item && live(); }};
+        binding.preservedDigest = preservedDigest_;
         if (wait_->request().kind == 14) {
             binding.replacement = FocusedSubmission::Replacement{
                 utf8(config.after.left(config.replaceStart)),
@@ -83,7 +86,10 @@ class SelectedDraft final : public QObject, public std::enable_shared_from_this<
             result.draft.revision = quint32(draft.revision);
             result.draft.text = draft.text.toUtf8();
             if (draft.replacement) expired_ = true;
-            else issued_ = result.draft.id;
+            else {
+                issued_ = result.draft.id;
+                preservedDigest_ = FocusedSubmission::draftDigest(result.draft.text);
+            }
             if (!endpoint_->submitDraft(wait_, std::move(result))) expired_ = true;
         };
         auto scoped = [owner = weak_from_this(), item](const FocusedSubmission::Action &action) {
@@ -122,9 +128,10 @@ private slots:
     }
 
 public:
-    SelectedDraft(Endpoint &endpoint, Endpoint::Lease lease, QObject *parent)
+    SelectedDraft(Endpoint &endpoint, Endpoint::Lease lease, QObject *parent, QByteArray preservedDigest)
         : endpoint_(&endpoint), wait_(std::move(lease)),
-          window_(qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow())) {
+          window_(qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow())),
+          preservedDigest_(std::move(preservedDigest)) {
         connect(parent, &QObject::destroyed, this, &SelectedDraft::expire);
     }
 
@@ -162,7 +169,8 @@ public:
     bool owns(const Endpoint::Lease &lease) const {
         return endpoint_->sameConnection(wait_) && validId(issued_) && lease->request().draft.id == issued_;
     }
-    bool acknowledge(const Endpoint::Lease &lease) {
+    const QByteArray &issuedDigest() const { return preservedDigest_; }
+    FocusedSubmission::Result acknowledge(const Endpoint::Lease &lease) {
         ack_ = lease;
         const auto id = QUuid::fromRfc4122(issued_);
         issued_.clear();
@@ -182,7 +190,7 @@ public:
         reply.kind = outcome == FocusedSubmission::Result::Cleared ? 14 :
                      outcome == FocusedSubmission::Result::Preserved ? 13 : 4;
         if (endpoint_) endpoint_->finish(lease, std::move(reply));
-        return lease->request().draft.retained && outcome != FocusedSubmission::Result::Cleared;
+        return outcome;
     }
 };
 
@@ -381,6 +389,7 @@ class EditorSession final : public QObject {
     }
     // A different transcript is not evidence that a prior edit was reconciled.
     QSet<QByteArray> unresolvedDrafts_;
+    QHash<QByteArray, QByteArray> preservedDrafts_;
     static QByteArray boundary(const Frame &frame) {
         return QCryptographicHash::hash(frame.facts.document + frame.facts.page + frame.draft.before +
                                         '\0' + frame.draft.after, QCryptographicHash::Sha256);
@@ -488,11 +497,15 @@ class EditorSession final : public QObject {
             auto *owner = endpoint_.connectionOwner(lease);
             if (!owner || (draft_ && draft_->pending())) return reject(4, "pending-draft");
             const auto &request = lease->request();
-            if (unresolvedDrafts_.contains(boundary(request))) return reject(4, "retained-draft");
+            const auto key = boundary(request);
+            const auto preserved = preservedDrafts_.value(key);
+            if (unresolvedDrafts_.contains(key) ||
+                (!preserved.isEmpty() && request.kind != 10 && request.kind != 17))
+                return reject(4, "retained-draft");
             if (request.kind == 12 || request.kind == 13) return editText(lease);
             const bool withProgress = request.kind == 17;
             QPointer<EditorSession> self(this);
-            auto binding = std::make_shared<SelectedDraft>(endpoint_, lease, owner);
+            auto binding = std::make_shared<SelectedDraft>(endpoint_, lease, owner, preserved);
             if (!binding->start()) return reject(3, "draft-page");
             if (!self) return;
             draft_ = std::move(binding);
@@ -511,9 +524,14 @@ class EditorSession final : public QObject {
         } else if (lease->request().kind == 11) {
             if (!draft_ || !draft_->owns(lease)) return reject(3, "draft-operation");
             const auto binding = std::move(draft_);
-            if (binding->acknowledge(lease)) {
-                unresolvedDrafts_.insert(boundary(binding->subscription()));
-            }
+            QPointer<EditorSession> self(this);
+            const auto result = binding->acknowledge(lease);
+            if (!self || !lease->request().draft.retained) return;
+            const auto key = boundary(binding->subscription());
+            if (result == FocusedSubmission::Result::Unknown) unresolvedDrafts_.insert(key);
+            else if (result == FocusedSubmission::Result::Preserved)
+                preservedDrafts_.insert(key, binding->issuedDigest());
+            else preservedDrafts_.remove(key);
         } else if (lease->request().kind == 1) {
             if (edit_ && edit_->unresolved()) return reject(4, "unresolved-edit");
             edit_ = std::make_unique<EditorInsertion>();
