@@ -1619,6 +1619,10 @@ impl Session {
     }
     /// A mismatch retains pending ambiguity; it cannot consume the operation.
     pub fn complete(&mut self, frame: &Frame) -> Result<Reply> {
+        self.accept_response(frame).cloned()
+    }
+
+    fn accept_response<'a>(&mut self, frame: &'a Frame) -> Result<&'a Reply> {
         if self.closed || !self.ready {
             return Err(ProtocolError::Closed);
         }
@@ -1739,7 +1743,6 @@ impl Session {
             return Err(ProtocolError::WrongResponse);
         }
         if command.is_effectful() && *reply == Reply::Indeterminate {
-            let reply = reply.clone();
             self.close();
             return Ok(reply);
         }
@@ -1747,7 +1750,7 @@ impl Session {
             self.offered_draft = Some(*draft);
         }
         self.pending = None;
-        Ok(reply.clone())
+        Ok(reply)
     }
     /// Local logical retirement. This does not cancel a native worker or reclaim
     /// its owners. Close the transport; late replies cannot restore this session.

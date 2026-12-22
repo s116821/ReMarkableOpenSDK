@@ -123,9 +123,11 @@ inline SourceCapture captureSource(QQuickWindow *inputWindow, const resident::Fa
         // The outer gate and QObject/root pins outlive the inner identity run.
         // No borrowed source callback is retained, including during publication.
         if (!result.identity.captured || samples != 2 || !current()) return refuse("source-capture");
+        // The private sink hashes every append. Moving its buffer cannot change
+        // the bytes, and captureReply verifies the owned image before publication.
         auto bytes = sink.takeOwned();
         if (bytes.isEmpty() || bytes.size() != result.identity.encoded ||
-            QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() != result.identity.sha || !current())
+            sink.digest() != result.identity.sha || !current())
             return refuse("source-publication");
         result.png = std::move(bytes);
         return result;

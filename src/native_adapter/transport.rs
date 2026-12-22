@@ -321,7 +321,12 @@ impl Client {
         let reply = self.service_io(deadline, progress, |stream, session, serviced| {
             let response = read_frame(stream, deadline, serviced)?;
             check_progress(deadline, serviced)?;
-            Ok(session.complete(&response)?)
+            session.accept_response(&response)?;
+            // The transport owns this frame. Move the verified PNG with its reply.
+            let Message::Response { reply, .. } = response.message else {
+                unreachable!("only response frames can be accepted")
+            };
+            Ok(reply)
         })?;
         if reply == Reply::Indeterminate {
             self.close();

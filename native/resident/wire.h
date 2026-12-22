@@ -87,9 +87,12 @@ inline bool validImage(const Capture &c,quint8 procedure) {
         c.png.mid(12,4)=="IHDR"&&qFromBigEndian<quint32>(p+16)==c.width&&qFromBigEndian<quint32>(p+20)==c.height&&
         QCryptographicHash::hash(c.png,QCryptographicHash::Sha256)==c.sha256;
 }
-inline bool validCapture(const Facts &before,const Capture &c) {
+inline bool validCapturePages(const Facts &before,const Capture &c) {
     return validFacts(before)&&before.order.size()<=MaxCapturePages&&before.document==c.after.document&&
-        before.page==c.after.page&&before.order==c.after.order&&validImage(c,1);
+        before.page==c.after.page&&before.order==c.after.order;
+}
+inline bool validCapture(const Facts &before,const Capture &c) {
+    return validCapturePages(before,c)&&validImage(c,1);
 }
 namespace detail {
 constexpr qsizetype MaxDraftCommit = 32, MaxDraftContext = 60000, MaxDraftText = 4096;
@@ -294,8 +297,12 @@ inline QByteArray encode(const Frame &f) {
         if(!validFacts(f.facts))return {};
     }
     if(((f.message==2&&f.kind&&f.kind<5)||(f.message==3&&f.kind==1))&&!validId(f.target))return {};
-    if(f.message==3&&f.kind==7&&!validCapture(f.facts,f.capture))return {};
-    if(f.message==3&&f.kind==8&&!validImage(f.capture,2))return {};
+    // Bound both page tables and the fixed-width digest before appending them.
+    // The mandatory decode below validates the image and hashes the encoded PNG.
+    if(f.message==3&&(f.kind==7||f.kind==8)) {
+        if(f.capture.sha256.size()!=32)return {};
+        if(f.kind==7&&!validCapturePages(f.facts,f.capture))return {};
+    }
     detail::Writer w;w.bytes="RSDK";w.number<quint16>(4);w.bytes+=f.runtime;
     w.bytes+=f.client;w.bytes+=f.server;w.number<quint64>(f.sequence);w.bytes+=f.operation;w.number<quint8>(f.message);
     if(f.message==2) {
