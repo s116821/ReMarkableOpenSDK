@@ -243,6 +243,25 @@ impl Client {
         self.retire_on_error(result)
     }
 
+    /// Wait for an ordinary draft and offer a temporary submission hint.
+    /// Use a matching editor. The reply is the draft or refusal.
+    pub fn start_wait_for_draft_with_hint(
+        &mut self,
+        operation: OperationId,
+        binding: DraftBinding,
+        deadline: Instant,
+        progress: &mut dyn FnMut() -> io::Result<()>,
+    ) -> std::result::Result<(), TransportError> {
+        let result = self.send_request(
+            operation,
+            Command::WaitForDraftWithHint(binding),
+            deadline,
+            |_, _| Ok(()),
+            progress,
+        );
+        self.retire_on_error(result)
+    }
+
     /// Listen for either an ordinary draft or a changed span inside the saved suffix.
     /// Pin a supporting editor first. Only `DraftSubmitted` needs acknowledgement.
     pub fn start_wait_for_draft_or_replacement(

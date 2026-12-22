@@ -376,6 +376,8 @@ pub enum Command {
     WaitForDraft(DraftBinding),
     /// Wait for an ordinary draft with optional temporary editor progress.
     WaitForDraftWithProgress(DraftBinding),
+    /// Wait for an ordinary draft with an optional submission hint.
+    WaitForDraftWithHint(DraftBinding),
     /// Also accept an edit to one known span in `binding.after`.
     /// The half-open UTF-8 byte range must leave an unchanged prefix in the suffix.
     WaitForDraftOrReplacement {
@@ -680,6 +682,7 @@ impl Frame {
                 Message::Request(
                     Command::WaitForDraft(_)
                         | Command::WaitForDraftWithProgress(_)
+                        | Command::WaitForDraftWithHint(_)
                         | Command::WaitForDraftOrReplacement { .. }
                         | Command::AcknowledgeDraft { .. }
                         | Command::InsertText(_)
@@ -817,6 +820,7 @@ impl Frame {
                     }
                     Command::WaitForDraft(binding)
                     | Command::WaitForDraftWithProgress(binding)
+                    | Command::WaitForDraftWithHint(binding)
                     | Command::WaitForDraftOrReplacement { binding, .. } => {
                         binding.validate()?;
                         let replacement = match command {
@@ -825,6 +829,7 @@ impl Frame {
                         };
                         w.u8(match command {
                             Command::WaitForDraftWithProgress(_) => 17,
+                            Command::WaitForDraftWithHint(_) => 18,
                             Command::WaitForDraftOrReplacement { .. } => 14,
                             _ => 10,
                         });
@@ -1048,7 +1053,7 @@ impl Frame {
                 9 if revision >= 4 => Command::ReopenFixture(r.facts()?),
                 #[cfg(feature = "development-native-close")]
                 8 if revision >= 4 => Command::ObserveClosed,
-                kind @ (10 | 14 | 17) if revision >= 4 => {
+                kind @ (10 | 14 | 17 | 18) if revision >= 4 => {
                     let binding = DraftBinding {
                         page: r.page()?,
                         key_combination: r.u32()?,
@@ -1064,6 +1069,7 @@ impl Frame {
                             Command::WaitForDraftOrReplacement { binding, span }
                         }
                         17 => Command::WaitForDraftWithProgress(binding),
+                        18 => Command::WaitForDraftWithHint(binding),
                         _ => Command::WaitForDraft(binding),
                     }
                 }
@@ -1580,6 +1586,7 @@ impl Session {
         match &command {
             Command::WaitForDraft(_)
             | Command::WaitForDraftWithProgress(_)
+            | Command::WaitForDraftWithHint(_)
             | Command::WaitForDraftOrReplacement { .. }
             | Command::InsertText(_)
             | Command::RemoveText(_)
@@ -1612,6 +1619,7 @@ impl Session {
                 Message::Request(
                     Command::WaitForDraft(_)
                         | Command::WaitForDraftWithProgress(_)
+                        | Command::WaitForDraftWithHint(_)
                         | Command::WaitForDraftOrReplacement { .. }
                 )
             )
@@ -1712,6 +1720,7 @@ impl Session {
             (
                 Command::WaitForDraft(_)
                 | Command::WaitForDraftWithProgress(_)
+                | Command::WaitForDraftWithHint(_)
                 | Command::WaitForDraftOrReplacement { .. },
                 Reply::DraftSubmitted { revision, text, .. },
             ) => {
@@ -1730,6 +1739,7 @@ impl Session {
             (
                 Command::WaitForDraft(_)
                 | Command::WaitForDraftWithProgress(_)
+                | Command::WaitForDraftWithHint(_)
                 | Command::WaitForDraftOrReplacement { .. }
                 | Command::AcknowledgeDraft {
                     retained: false, ..

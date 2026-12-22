@@ -288,6 +288,19 @@ live result. Check the saved page before committing history, and reconcile any
 unknown outcome without replay. A verified undo can be reversed by inserting
 the same span at the unchanged boundary.
 
+#### Showing the Return shortcut
+
+With a matching editor, call `Client::start_wait_for_draft_with_hint` to
+offer **Type below · Return to send** beside the selected heading. The
+binding must accept plain Return and a newline commit. Set `before` to the
+title and its newline and start `after` with the newline below the input.
+The editor checks just the title prefix for the hint. It never saves the
+hint or adds it to the draft. A focus change, edit, page change or disconnect
+can remove it. A missing hint does not prevent Submit.
+
+Use the ordinary wait for a silent subscription or an older editor. Use
+the progress wait instead while generating a reply.
+
 #### Showing progress beside a heading
 
 If a matching editor should also listen for the next Submit, use

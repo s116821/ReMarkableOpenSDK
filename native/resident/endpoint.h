@@ -177,7 +177,7 @@ public:
     bool waitForDraft(const Lease &lease) {
         if (!admits(lease) || waiting_) return false;
         const auto kind = lease->request().kind;
-        if (kind != 10 && kind != 14 && kind != 17) return false;
+        if (kind != 10 && kind != 14 && kind != 17 && kind != 18) return false;
         timer_.stop();
         pending_->active_.store(false, std::memory_order_release);
         waiting_ = std::move(pending_);
