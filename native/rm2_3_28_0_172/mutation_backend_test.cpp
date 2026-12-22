@@ -322,6 +322,16 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
             std::fflush(stdout);
             return;
         }
+        if (count == 1 && byte == 'E') {
+            expectedText = headedText;
+            expectedText.back() = QLatin1Char('5');
+            field->setProperty("text", expectedText);
+            field->setProperty("cursorPosition", expectedCaret);
+            checkHeadedEditor();
+            std::puts("changed-history");
+            std::fflush(stdout);
+            return;
+        }
         if (count == 1 && (byte == 'V' || byte == 'H')) {
             const auto labels = pendingLabels();
             check(labels.size() == 1, "the selected editor has one pending label");
@@ -337,7 +347,7 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
             return;
         }
         if (count == 1 && (byte == 'W' || byte == 'X' || byte == 'Y' || byte == 'I')) {
-            if (byte == 'Y') checkHeadedEditor();
+            if (byte == 'Y' || byte == 'I') checkHeadedEditor();
             else check(field->property("text").toString() == headedText, "preceding draft was cleared");
             field->setWidth(byte == 'X' ? 1 : 640);
             const QString draft = byte == 'Y' ? QStringLiteral("different question") : QStringLiteral("next question");
@@ -778,11 +788,15 @@ void hostedEditor(const QString &root, const resident::Frame &original, int sour
     pendingWait.draft.before = "ReMarkableBuddies\n";
     pendingWait.draft.after.prepend('\n');
     pendingWait.draft.commit = "\n";
-    for (const bool plainReturn : {false, true}) {
+    enum class HintCase { ModifiedKey, ChangedHistory, Ready };
+    for (const auto scenario : {HintCase::ModifiedKey, HintCase::ChangedHistory, HintCase::Ready}) {
+        if (scenario == HintCase::ChangedHistory) inspectEditor('E', "changed-history\n");
+        const bool plainReturn = scenario != HintCase::ModifiedKey;
+        const bool show = scenario == HintCase::Ready;
         pendingWait.draft.key = QKeyCombination(plainReturn ? Qt::NoModifier : Qt::ControlModifier,
                                                 Qt::Key_Return).toCombined();
         armPendingWait();
-        inspectEditor(plainReturn ? 'H' : 'N', plainReturn ? "pending-label-visible\n" : "pending-label-absent\n");
+        inspectEditor(show ? 'H' : 'N', show ? "pending-label-visible\n" : "pending-label-absent\n");
         check(!peer.bytesAvailable(), "a shortcut hint does not send a status reply");
         inspectEditor('I', "pending-draft-ready\n");
         inspectEditor('N', "pending-label-absent\n");

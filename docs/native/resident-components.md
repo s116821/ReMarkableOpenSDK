@@ -294,9 +294,10 @@ With a matching editor, call `Client::start_wait_for_draft_with_hint` to
 offer **Type below · Return to send** beside the selected heading. The
 binding must accept plain Return and a newline commit. Set `before` to the
 title and its newline and start `after` with the newline below the input.
-The editor checks just the title prefix for the hint. It never saves the
-hint or adds it to the draft. A focus change, edit, page change or disconnect
-can remove it. A missing hint does not prevent Submit.
+The editor offers the hint only for a writable, empty input with matching
+history. It never saves the hint or adds it to the draft. A focus change,
+edit, page change or disconnect can remove it. A missing hint does not
+prevent Submit.
 
 Use the ordinary wait for a silent subscription or an older editor. Use
 the progress wait instead while generating a reply.

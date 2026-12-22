@@ -292,15 +292,20 @@ public:
         if (field->property("textFormat").toInt(&valid) != Qt::PlainText || !valid || !guard()) return false;
         QString text;
         if (hint) {
-            // Check only the fixed heading. Do not fetch the user's draft to draw a hint.
+            // Only advertise an empty, writable composer. Skip the text read when
+            // the input contains a draft or the stored transcript has changed size.
             if (hint->key != quint32(Qt::Key_Return) || hint->commit != "\n" ||
-                !hint->after.startsWith('\n')) return false;
+                !hint->after.startsWith('\n') || field->property("readOnly") != QVariant(false) ||
+                !guard() || field->property("inputMethodComposing") != QVariant(false) || !guard())
+                return false;
             const auto prefix = utf8(hint->before);
-            const int length = int(prefix.size());
-            if (length < 2 || length > 129 || prefix.indexOf(QLatin1Char('\n')) != length - 1 ||
-                !QMetaObject::invokeMethod(field, "getText", Qt::DirectConnection,
-                    Q_RETURN_ARG(QString, text), Q_ARG(int, 0), Q_ARG(int, length)) ||
-                !guard() || text != prefix) return false;
+            const auto suffix = utf8(hint->after);
+            if (prefix.size() < 2 || prefix.size() > 129 ||
+                prefix.indexOf(QLatin1Char('\n')) != prefix.size() - 1 ||
+                field->property("length").toInt(&valid) != prefix.size() + suffix.size() ||
+                !valid || !guard()) return false;
+            text = field->property("text").toString();
+            if (!guard() || text != prefix + suffix) return false;
             label_ = QStringLiteral("Type below \u00b7 Return to send");
         } else {
             text = field->property("text").toString();
@@ -342,6 +347,7 @@ public:
         if (!watch(selected.reader, "currentPageId") || !watch(selected.reader, "document") ||
             !watch(selected.device, "sceneView") || !watch(selected.scene, "pageId") ||
             !watch(field, "text") || !watch(field, "font")) return false;
+        if (hint && (!watch(field, "readOnly") || !watch(field, "inputMethodComposing"))) return false;
         connect(field, &QQuickItem::widthChanged, this, &PendingLabel::retire);
         connect(window, &QWindow::activeChanged, this, &PendingLabel::retire);
         connect(window, &QWindow::widthChanged, this, &PendingLabel::retire);
