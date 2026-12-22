@@ -14,6 +14,7 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QScopeGuard>
+#include <QSet>
 #include <QThread>
 #include <QVariant>
 #include <functional>
@@ -95,7 +96,7 @@ class Sample {
     // A separate bounded discovery census; these objects do not consume the
     // smaller relationship-object budget merely because they are direct children.
     QList<QPointer<QObject>> discoveryGuards;
-    QList<QPair<QObject *, int>> watched;
+    QSet<QPair<QObject *, int>> watched;
     quint64 baseline = 0;
     QString failure;
 
@@ -103,7 +104,8 @@ class Sample {
     bool retain(QObject *p) {
         QPointer<QObject> pin = p;
         if (!pin || pin->thread() != QThread::currentThread()) return no("object-thread-or-lifetime");
-        for (const auto &old : retained) if (old == p) return true;
+        // The property and signal watches for one item usually follow its first pin.
+        if (retained.lastIndexOf(pin) >= 0) return true;
         if (retained.size() >= 640) return no("object-cap");
         retained.append(p);
         QObject::connect(p, &QObject::destroyed, &epoch, &Epoch::changed, Qt::DirectConnection);
@@ -119,7 +121,11 @@ class Sample {
         if (consultPermit && (!permit || !permit())) return no("canceled");
         if (!app || !window || !root || !engine || entry.reentered || epoch.value != baseline)
             return no("generation-changed");
-        for (const auto &p : retained) if (!p || p->thread() != app->thread()) return no("object-thread-or-lifetime");
+        const auto *guiThread = app->thread();
+        for (const auto &p : retained) {
+            const auto *pinned = p.data();
+            if (!pinned || pinned->thread() != guiThread) return no("object-thread-or-lifetime");
+        }
         if (timer.elapsed() >= budget) return no("deadline");
         if (window->contentItem() != root || !window->isVisible() || !window->isActive() ||
             QGuiApplication::focusWindow() != window || qmlEngine(window) != engine)
@@ -137,7 +143,7 @@ class Sample {
         const int slot = epoch.metaObject()->indexOfSlot("changed()");
         if (!QObject::connect(p, p->metaObject()->method(i), &epoch, epoch.metaObject()->method(slot), Qt::DirectConnection))
             return no("notification-connect");
-        watched.append(key);
+        watched.insert(key);
         return live();
     }
     bool watch(QObject *p, const char *name) {
@@ -386,6 +392,9 @@ public:
         stage = "discovery";
         struct Node { QPointer<QQuickItem> p; int depth; };
         QList<Node> nodes{{root.data(), 0}};
+        // Keep the ordered, guarded nodes for traversal. Addresses are only
+        // membership keys for this sample and are never dereferenced.
+        QSet<QQuickItem *> seen{root.data()};
         QList<QPointer<QObject>> helpers, containers;
         for (qsizetype n = 0; n < nodes.size(); ++n) {
             QPointer<QQuickItem> p = nodes[n].p;
@@ -412,11 +421,10 @@ public:
             if (!live()) return refuse();
             if (children.size() > 64) { no("visual-child-cap"); return refuse(); }
             for (const auto &child : children) {
-                bool seen = false;
-                for (const auto &old : nodes) if (old.p == child) seen = true;
-                if (seen) continue;
+                if (seen.contains(child.data())) continue;
                 if (nodes.size() >= 512) { no("visual-node-cap"); return refuse(); }
                 if (nodes[n].depth >= 32) { no("visual-depth-cap"); return refuse(); }
+                seen.insert(child.data());
                 nodes.append({child, nodes[n].depth + 1});
             }
         }
