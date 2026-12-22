@@ -109,13 +109,14 @@ int main(int argc,char **argv) {
     }
     const auto capture=decode(read(root+"/19.bin").mid(4));need(bool(capture));
     need(capture->capture.png.size()>MaxFrame);
-    for(int fault=0;fault<5;++fault) {
+    for(int fault=0;fault<6;++fault) {
         auto changed=*capture;
         if(fault==0)changed.capture.png[70]^=1;
         if(fault==1)changed.capture.png.resize(MaxCapturePng+1);
         if(fault==2)changed.capture.after.order[0]=changed.capture.after.order[1];
         if(fault==3)changed.capture.procedure=2;
         if(fault==4)changed.capture.dprBits=0;
+        if(fault==5)changed.capture.sha256.chop(1);
         need(encode(changed).isEmpty());
     }
     auto oversized=read(root+"/02.bin").mid(4);oversized.resize(MaxFrame+1);need(!decode(oversized));
