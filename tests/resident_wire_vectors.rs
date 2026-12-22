@@ -237,7 +237,11 @@ fn export_vectors() -> Result<(), Box<dyn std::error::Error>> {
                 text: "caffè ☕".into(),
             },
         ),
-        (Command::WaitForDraftWithProgress(binding), submitted),
+        (
+            Command::WaitForDraftWithProgress(binding.clone()),
+            submitted.clone(),
+        ),
+        (Command::WaitForDraftWithHint(binding), submitted),
     ] {
         let request = Frame {
             scope: frames[1].scope.clone(),
@@ -254,13 +258,16 @@ fn export_vectors() -> Result<(), Box<dyn std::error::Error>> {
             ..request
         });
     }
-    let mut opted_in = frames[35].encode().unwrap();
     let plain = frames[23].encode().unwrap();
-    assert_eq!(opted_in[207], 17);
     assert_eq!(plain[207], 10);
-    assert_eq!(opted_in[208..], plain[208..]);
-    opted_in[8..10].copy_from_slice(&3u16.to_be_bytes());
-    assert!(HistoricalFrame::decode(&opted_in).is_err());
+    // Both opt-ins accept the same binding, even when its key cannot show the hint.
+    for (index, kind) in [(35, 17), (37, 18)] {
+        let mut opted_in = frames[index].encode().unwrap();
+        assert_eq!(opted_in[207], kind);
+        assert_eq!(opted_in[208..], plain[208..]);
+        opted_in[8..10].copy_from_slice(&3u16.to_be_bytes());
+        assert!(HistoricalFrame::decode(&opted_in).is_err());
+    }
     for (index, frame) in frames.iter().enumerate() {
         let bytes = frame.encode().unwrap();
         assert_eq!(Frame::decode(&bytes[4..]).unwrap(), *frame);

@@ -362,7 +362,8 @@ fn only_the_issuing_session_can_acknowledge_its_pending_draft_once() {
     };
     for wait in [
         Command::WaitForDraft(binding.clone()),
-        Command::WaitForDraftWithProgress(binding),
+        Command::WaitForDraftWithProgress(binding.clone()),
+        Command::WaitForDraftWithHint(binding),
     ] {
         check_wait_acknowledgement(wait);
     }
@@ -371,6 +372,12 @@ fn only_the_issuing_session_can_acknowledge_its_pending_draft_once() {
 fn check_wait_acknowledgement(wait: Command) {
     let mut client = session();
     assert!(!wait.is_effectful());
+    let request = client.begin(OperationId(id(90)), wait.clone()).unwrap();
+    let refusal = Reply::Rejected(Rejection::UnknownIdentity);
+    assert_eq!(
+        client.complete(&response(&request, refusal.clone())),
+        Ok(refusal)
+    );
     let request = client.begin(OperationId(id(91)), wait.clone()).unwrap();
     let draft = OperationId(id(92));
     let submitted = Reply::DraftSubmitted {

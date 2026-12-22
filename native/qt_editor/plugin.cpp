@@ -254,7 +254,7 @@ std::optional<std::vector<InkRect>> previousInk(QQuickWindow *window, const Fram
 class PendingLabel final : public QQuickPaintedItem {
     Q_OBJECT
     QFont font_;
-    const QString label_ = QStringLiteral("Working\u2026");
+    QString label_ = QStringLiteral("Working\u2026");
 
     bool watch(QObject *object, const char *name) {
         const auto *meta = object->metaObject();
@@ -284,12 +284,32 @@ public:
     }
 
     bool prepare(const reader_selected::SelectedEditor &selected, QQuickWindow *window,
-                 QObject *peer, const std::function<bool()> &guard, const char *&stage) {
+                 QObject *peer, const std::function<bool()> &guard, const char *&stage,
+                 const DraftPayload *hint) {
         auto *field = selected.field;
         stage = "pending-heading";
         bool valid = false;
         if (field->property("textFormat").toInt(&valid) != Qt::PlainText || !valid || !guard()) return false;
-        const auto text = field->property("text").toString();
+        QString text;
+        if (hint) {
+            // Only advertise an empty, writable composer. Skip the text read when
+            // the input contains a draft or the stored transcript has changed size.
+            if (hint->key != quint32(Qt::Key_Return) || hint->commit != "\n" ||
+                !hint->after.startsWith('\n') || field->property("readOnly") != QVariant(false) ||
+                !guard() || field->property("inputMethodComposing") != QVariant(false) || !guard())
+                return false;
+            const auto prefix = utf8(hint->before);
+            const auto suffix = utf8(hint->after);
+            if (prefix.size() < 2 || prefix.size() > 129 ||
+                prefix.indexOf(QLatin1Char('\n')) != prefix.size() - 1 ||
+                field->property("length").toInt(&valid) != prefix.size() + suffix.size() ||
+                !valid || !guard()) return false;
+            text = field->property("text").toString();
+            if (!guard() || text != prefix + suffix) return false;
+            label_ = QStringLiteral("Type below \u00b7 Return to send");
+        } else {
+            text = field->property("text").toString();
+        }
         const auto end = text.indexOf(QLatin1Char('\n'));
         if (end < 1 || end > 128 || text.left(end).trimmed().isEmpty() || !guard()) return false;
         const auto position = [&](int offset, QRectF &rect) {
@@ -327,6 +347,7 @@ public:
         if (!watch(selected.reader, "currentPageId") || !watch(selected.reader, "document") ||
             !watch(selected.device, "sceneView") || !watch(selected.scene, "pageId") ||
             !watch(field, "text") || !watch(field, "font")) return false;
+        if (hint && (!watch(field, "readOnly") || !watch(field, "inputMethodComposing"))) return false;
         connect(field, &QQuickItem::widthChanged, this, &PendingLabel::retire);
         connect(window, &QWindow::activeChanged, this, &PendingLabel::retire);
         connect(window, &QWindow::widthChanged, this, &PendingLabel::retire);
@@ -334,7 +355,7 @@ public:
         connect(peer, &QObject::destroyed, this, &PendingLabel::retire);
         if (auto *socket = qobject_cast<QLocalSocket *>(peer))
             connect(socket, &QLocalSocket::disconnected, this, &PendingLabel::retire);
-        setObjectName(QStringLiteral("readerPendingLabel"));
+        setObjectName(hint ? QStringLiteral("readerSubmitHint") : QStringLiteral("readerPendingLabel"));
         setAcceptedMouseButtons(Qt::NoButton);
         setAcceptTouchEvents(false);
         setPosition(slot.topLeft());
@@ -362,7 +383,8 @@ class EditorSession final : public QObject {
         const QPointer<EditorSession> self(this);
         const QPointer<QQuickWindow> window = qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow());
         const QPointer<QObject> peer = endpoint_.connectionOwner(lease);
-        const bool waiting = lease->request().kind == 17;
+        const auto &request = lease->request();
+        const bool waiting = request.kind == 17 || request.kind == 18;
         const auto live = [&] {
             return self && window && peer &&
                 std::chrono::steady_clock::now() < lease->deadline() &&
@@ -377,7 +399,8 @@ class EditorSession final : public QObject {
                 if (QUuid(page.documentId).toRfc4122() != target.document ||
                     QUuid(page.pageId).toRfc4122() != target.page || !guard()) return;
                 auto label = std::make_unique<PendingLabel>();
-                if (!label->prepare(selected, window, peer, guard, stage)) return;
+                if (!label->prepare(selected, window, peer, guard, stage,
+                                    request.kind == 18 ? &request.draft : nullptr)) return;
                 stage = "pending-attach";
                 // Parenting changes the observed scene. Do it only after the final guard.
                 QPointer<QQuickItem> field(selected.field);
@@ -492,7 +515,8 @@ class EditorSession final : public QObject {
             reply.inkLines = std::move(*lines);
             endpoint_.finish(lease, std::move(reply));
         } else if (lease->request().kind == 10 || lease->request().kind == 12 ||
-            lease->request().kind == 13 || lease->request().kind == 14 || lease->request().kind == 17) {
+            lease->request().kind == 13 || lease->request().kind == 14 ||
+            lease->request().kind == 17 || lease->request().kind == 18) {
             if (edit_ && edit_->unresolved()) return reject(4, "unresolved-edit");
             auto *owner = endpoint_.connectionOwner(lease);
             if (!owner || (draft_ && draft_->pending())) return reject(4, "pending-draft");
@@ -500,16 +524,15 @@ class EditorSession final : public QObject {
             const auto key = boundary(request);
             const auto preserved = preservedDrafts_.value(key);
             if (unresolvedDrafts_.contains(key) ||
-                (!preserved.isEmpty() && request.kind != 10 && request.kind != 17))
+                (!preserved.isEmpty() && request.kind != 10 && request.kind != 17 && request.kind != 18))
                 return reject(4, "retained-draft");
             if (request.kind == 12 || request.kind == 13) return editText(lease);
-            const bool withProgress = request.kind == 17;
             QPointer<EditorSession> self(this);
             auto binding = std::make_shared<SelectedDraft>(endpoint_, lease, owner, preserved);
             if (!binding->start()) return reject(3, "draft-page");
             if (!self) return;
             draft_ = std::move(binding);
-            if (withProgress) {
+            if (request.kind == 17 || request.kind == 18) {
                 connect(draft_.get(), &SelectedDraft::endPresentation, this, &EditorSession::retirePending);
                 const char *stage = "pending-selection";
                 bool shown = false;
@@ -518,7 +541,7 @@ class EditorSession final : public QObject {
                 catch (...) { stage = "pending-exception"; }
                 if (self && !shown) {
                     self->retirePending();
-                    reportEditorRefusal(stage);
+                    if (request.kind == 17) reportEditorRefusal(stage);
                 }
             }
         } else if (lease->request().kind == 11) {

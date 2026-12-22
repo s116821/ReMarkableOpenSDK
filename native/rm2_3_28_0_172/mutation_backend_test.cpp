@@ -274,7 +274,8 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
     const auto pendingLabels = [&] {
         QList<QQuickItem *> matching;
         for (auto *item : field->childItems()) {
-            if (item->objectName() == QStringLiteral("readerPendingLabel"))
+            if (item->objectName() == QStringLiteral("readerPendingLabel") ||
+                item->objectName() == QStringLiteral("readerSubmitHint"))
                 matching.append(item);
         }
         return matching;
@@ -309,9 +310,9 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
         if (count == 1 && byte == 'P') {
             check(field->property("text").toString() == replacementText,
                   "replacement and failed clearance preserved the existing history");
-            view.window.resize(360, 100);
+            view.window.resize(640, 100);
             for (QQuickItem *item = field; item && item != view.window.contentItem(); item = item->parentItem()) {
-                item->setWidth(360);
+                item->setWidth(640);
                 item->setHeight(100);
             }
             field->setProperty("text", headedText);
@@ -321,10 +322,22 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
             std::fflush(stdout);
             return;
         }
-        if (count == 1 && byte == 'V') {
+        if (count == 1 && byte == 'E') {
+            expectedText = headedText;
+            expectedText.back() = QLatin1Char('5');
+            field->setProperty("text", expectedText);
+            field->setProperty("cursorPosition", expectedCaret);
+            checkHeadedEditor();
+            std::puts("changed-history");
+            std::fflush(stdout);
+            return;
+        }
+        if (count == 1 && (byte == 'V' || byte == 'H')) {
             const auto labels = pendingLabels();
             check(labels.size() == 1, "the selected editor has one pending label");
             auto *label = qobject_cast<QQuickPaintedItem *>(labels.front());
+            check(labels.front()->objectName() == (byte == 'H' ? QStringLiteral("readerSubmitHint") :
+                  QStringLiteral("readerPendingLabel")), "only the requested label is shown");
             check(label && label->isVisible() && label->width() > 0 && label->height() > 0 &&
                   label->acceptedMouseButtons() == Qt::NoButton && !label->activeFocusOnTab(),
                   "the pending label is a visible, noninteractive painted item");
@@ -333,22 +346,24 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
             std::fflush(stdout);
             return;
         }
-        if (count == 1 && (byte == 'W' || byte == 'X' || byte == 'Y')) {
-            if (byte == 'Y') checkHeadedEditor();
+        if (count == 1 && (byte == 'W' || byte == 'X' || byte == 'Y' || byte == 'I')) {
+            if (byte == 'Y' || byte == 'I') checkHeadedEditor();
             else check(field->property("text").toString() == headedText, "preceding draft was cleared");
-            field->setWidth(byte == 'X' ? 1 : 360);
+            field->setWidth(byte == 'X' ? 1 : 640);
             const QString draft = byte == 'Y' ? QStringLiteral("different question") : QStringLiteral("next question");
-            expectedText = heading + draft + history;
-            expectedCaret = int(heading.size() + draft.size());
+            const int split = int(heading.size()) - (byte == 'I' ? 1 : 0);
+            expectedText = headedText;
+            expectedText.insert(split, draft);
+            expectedCaret = split + int(draft.size());
             field->setProperty("text", expectedText);
             field->setProperty("cursorPosition", expectedCaret);
             std::puts("pending-draft-ready");
             std::fflush(stdout);
             return;
         }
-        if (count == 1 && byte == 'T') {
+        if (count == 1 && (byte == 'T' || byte == 'U')) {
             checkHeadedEditor();
-            QKeyEvent send(QEvent::KeyPress, Qt::Key_Return, Qt::ControlModifier);
+            QKeyEvent send(QEvent::KeyPress, Qt::Key_Return, byte == 'U' ? Qt::NoModifier : Qt::ControlModifier);
             QCoreApplication::sendEvent(&view.window, &send);
             checkHeadedEditor();
             check(pendingLabels().isEmpty(), "Submit retires the label without editing the field");
@@ -356,10 +371,10 @@ int hostedEditorChild(QGuiApplication &app, const reader_insertion_entry::Config
             std::fflush(stdout);
             return;
         }
-        if (count == 1 && byte == 'C') {
+        if (count == 1 && (byte == 'C' || byte == 'J')) {
             expectedText = headedText;
-            expectedCaret = int(heading.size());
-            field->setWidth(360);
+            expectedCaret = int(heading.size()) - (byte == 'J' ? 1 : 0);
+            field->setWidth(640);
             checkHeadedEditor();
             std::puts("pending-draft-cleared");
             std::fflush(stdout);
@@ -757,6 +772,7 @@ void hostedEditor(const QString &root, const resident::Frame &original, int sour
     inspectEditor('F', "field-refocused\n");
     pendingWait.kind = 10;
     armPendingWait();
+    inspectEditor('N', "pending-label-absent\n");
     inspectEditor('T', "pending-draft-submitted\n");
     inspectEditor('Y', "pending-draft-ready\n");
     inspectEditor('T', "pending-draft-submitted\n");
@@ -767,6 +783,31 @@ void hostedEditor(const QString &root, const resident::Frame &original, int sour
     check(acknowledgeDraft(retained) == 3, "old receipt cannot clear the new question");
     check(acknowledgeDraft(fresh) == 14, "fresh receipt clears only the new question");
     inspectEditor('C', "pending-draft-cleared\n");
+    // Match the product's title, empty composer line and first saved exchange.
+    pendingWait.kind = 18;
+    pendingWait.draft.before = "ReMarkableBuddies\n";
+    pendingWait.draft.after.prepend('\n');
+    pendingWait.draft.commit = "\n";
+    enum class HintCase { ModifiedKey, ChangedHistory, Ready };
+    for (const auto scenario : {HintCase::ModifiedKey, HintCase::ChangedHistory, HintCase::Ready}) {
+        if (scenario == HintCase::ChangedHistory) inspectEditor('E', "changed-history\n");
+        const bool plainReturn = scenario != HintCase::ModifiedKey;
+        const bool show = scenario == HintCase::Ready;
+        pendingWait.draft.key = QKeyCombination(plainReturn ? Qt::NoModifier : Qt::ControlModifier,
+                                                Qt::Key_Return).toCombined();
+        armPendingWait();
+        inspectEditor(show ? 'H' : 'N', show ? "pending-label-visible\n" : "pending-label-absent\n");
+        check(!peer.bytesAvailable(), "a shortcut hint does not send a status reply");
+        inspectEditor('I', "pending-draft-ready\n");
+        inspectEditor('N', "pending-label-absent\n");
+        inspectEditor(plainReturn ? 'U' : 'T', "pending-draft-submitted\n");
+        const auto question = receive(peer);
+        check(question.kind == 12 && question.draft.text == "next question" &&
+              question.requestDigest == resident::fingerprint(pendingWait),
+              "only the draft submitted with its configured shortcut");
+        check(acknowledgeDraft(question) == 14, "the same receipt clears the top input");
+        inspectEditor('J', "pending-draft-cleared\n");
+    }
     pendingWait.kind = 17;
     armPendingWait();
     inspectEditor('V', "pending-label-visible\n");
