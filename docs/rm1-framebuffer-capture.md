@@ -90,3 +90,59 @@ reported `CurrentPage` as 0, 1 and 0 for the test PDF. Fresh framebuffer
 captures matched pages 1, 2 and 1. The stock `LastOpen` setting named the PDF
 before and after each sample. This verifies a zero-based position for a known
 open document. Identifying which notebook is on screen requires separate evidence.
+
+### Two-page ink notebook on firmware 3.29.1.0
+
+On 23 December 2026, a supervised stock USB trial used two synthetic editable
+strokes on blank portrait pages. Page 1 contained an upper-left circle and
+page 2 a lower-right square. The stock importer assigned new document, page
+and author IDs. Both ink files survived byte for byte in the same order.
+The supervisor backed up the imported notebook and used the **assigned**
+IDs for all subsequent checks.
+
+Five individually checked touchscreen contacts opened the selected PDF page,
+closed the PDF, opened the new notebook, displayed its grid after both turns
+and returned to the current page. The [Gen1 placement](https://github.com/canselcik/libremarkable/blob/d9125f136ed34926c2528c34722aa3494611d644/src/device/mod.rs)
+predicted the observed portrait controls with both touch axes reversed.
+This is evidence for those controls only. The SDK selected the GPIO buttons
+for the two page turns. No touch gesture served as a fallback.
+
+The supervisor checked the stock selection, page order, source frame and
+expected neighbor before each turn. The [planner](../examples/rm1_page_button.rs)
+and [one-pulse helper](../scripts/rm1_page_button.c) were unchanged from
+v0.22.0. Each key was submitted once. Two fresh framebuffer reads and
+bracketing metadata reads were recorded at each destination.
+
+| Observed view | USB index | Stored page and revision | Circle overlap | Square overlap |
+| --- | ---: | --- | ---: | ---: |
+| First open | 0 | Page 1, `1:1` | 0.945 | 0.000 |
+| Next, right key 106 | 1 | Page 2, `1:2` | 0.000 | 0.999 |
+| Previous, left key 105 | 0 | Page 1, `1:3` | 0.945 | 0.000 |
+| Page overview | 0 | Page 1, `1:3` | 0.002 | 0.000 |
+| Current page reopened | 0 | Page 1, `1:3` | 0.945 | 0.000 |
+
+Overlap is intersection over union of dark pixels against each page of
+the stock PDF export at 1404 × 1872. The comparison used grayscale below 96
+within columns 112–1291 and rows 248–1623 to exclude the toolbar and counter.
+The two ink pages are deliberately distinct. These scores cannot establish
+identity on arbitrary documents.
+
+Three observations limit what a reader can infer.
+
+- **Import sets a marker.** The unopened notebook already had the first
+  page's UUID, revision `1:1` and index 0. Opening it initially left the
+  saved table and metadata unchanged, including `lastOpened` equal to `"0"`.
+- **A real visit survives overview.** The return to page 1, the grid and
+  the reopened page had identical `LastOpen`, USB position, metadata and
+  content bytes. The grid showed two thumbnails. A matching UUID and
+  revision cannot establish that the full page is on screen.
+- **Repeated frames can precede a later change.** After each button press,
+  two identical early reads still included the page counter. It disappeared
+  later, changing 854 pixels after Next and 809 after Previous. The later
+  circle matched the first circle across the whole frame. Neither a repeated
+  pair nor a match inside the crop proves physical display completion.
+
+The final stock export preserved both assigned page IDs, order and ink.
+The original PDF bytes and order were unchanged. Closing the PDF saved
+tool preferences in its content sidecar. The trial did not activate a
+native adapter, exercise landscape or qualify the older firmware target.
