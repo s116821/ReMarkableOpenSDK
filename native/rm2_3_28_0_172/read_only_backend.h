@@ -3,7 +3,6 @@
 #include "reader_insertion_guard_native_profile.h"
 
 namespace remarkable::rm2_3_28_0_172 {
-using resident::observationReply;
 // Preserve the exact RM2 Facilities gate; shared dispatch confers no admission.
 class ReadOnlyBackend final:public QObject {
     const reader_insertion_native_profile::Facilities *profile_;

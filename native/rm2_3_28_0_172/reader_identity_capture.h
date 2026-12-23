@@ -1,6 +1,7 @@
 #pragma once
 // Synchronous research composition. No file publication or native authority.
 #include "reader_selected_view_probe.h"
+#include "../resident/reader_order_limits.h"
 #include "visual_capture_core.h"
 #include <atomic>
 #include <chrono>
@@ -19,15 +20,14 @@ struct Expected {
     // SDK composition runs its complete-order check within each borrowed source
     // callback. Empty is retained only for the imported identity-only controls.
     std::function<bool(QObject *, QObject *, QObject *, const QVariant &, const reader_selected::Observation &, const Guard &)> sourceCheck = {};
+    reader_order::Profile profile = reader_order::Profile::Legacy;
     bool valid() const {
         static const QRegularExpression canonical(QStringLiteral("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"));
         const auto id = [&](const QString &value) {
             return value.size() == 36 && canonical.match(value).hasMatch() &&
                 value != QStringLiteral("00000000-0000-0000-0000-000000000000");
         };
-        // Deliberate SDK extension: 16 originals plus one inserted page.
-        // Native qualification is separate from this representation bound.
-        return id(documentId) && id(pageId) && pageCount >= 1 && pageCount <= 17 &&
+        return id(documentId) && id(pageId) && pageCount >= 1 && pageCount <= reader_order::captureLimit(profile) &&
             pageIndex >= 0 && pageIndex < pageCount;
     }
 };

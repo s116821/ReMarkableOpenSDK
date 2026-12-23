@@ -3,6 +3,7 @@
 // facts only; no revision/input epoch, mutation exclusion or writing authority.
 #include "reader_insertion_post_order.h"
 #include "../resident/wire.h"
+#include <algorithm>
 
 namespace remarkable::rm2_3_28_0_172 {
 struct OrderObservation {
@@ -14,7 +15,8 @@ struct OrderObservation {
 // borrowed wrapper, QVariant and Sample guard must never escape that callback.
 inline OrderObservation observeOrder(QQmlEngine *engine,QObject *document,const QVariant &actualId,
                                     const reader_selected::Observation &joined,
-                                    const std::function<bool()> &guard) {
+                                    const std::function<bool()> &guard,
+                                    reader_order::Profile profile = reader_order::Profile::Legacy) {
     OrderObservation result;
     reader_insertion_post_order::detail::Gate gate;
     const auto fail=[&](const char *why){result.observed=false;result.facts={};result.refusal=QString::fromLatin1(why);return result;};
@@ -30,11 +32,9 @@ inline OrderObservation observeOrder(QQmlEngine *engine,QObject *document,const 
             auto *associated=qmlEngine(d);return !associated||associated==e;
         };
         const auto live=[&]{return alive()&&permission&&permission()&&alive();};
-        // Retain the handoff's bounded 16-original-plus-one-page observation
-        // envelope. Widening this is a separate native qualification decision.
         if(!selection.observed||!selection.creationJoinObserved||!selection.mapCoherent||!selection.ready||
            selection.loading||selection.pageError||selection.documentError||selection.awaitingTiles||
-           selection.pendingTiles||selection.working||selection.pageCount<1||selection.pageCount>17||
+           selection.pendingTiles||selection.working||selection.pageCount<1||selection.pageCount>reader_order::captureLimit(profile)||
            selection.pageIndex<0||selection.pageIndex>=selection.pageCount||
            !reader_joined_creation::canonicalId(selection.documentId)||!reader_joined_creation::canonicalId(selection.pageId))return fail("order-selection");
         if(!id.isValid()||id.metaType().flags().testFlag(QMetaType::IsPointer)||!id.metaType().name()||
@@ -67,6 +67,9 @@ inline OrderObservation observeOrder(QQmlEngine *engine,QObject *document,const 
             if(expression.hasError()||value.metaType()!=QMetaType::fromType<QString>()||value.toString()!=selection.documentId)return fail("order-document");
         }
         QStringList ids;
+        QSet<QString> seen;
+        ids.reserve(selection.pageCount);
+        seen.reserve(selection.pageCount);
         for(int pass=0;pass<2;++pass) {
             for(int index=0;index<selection.pageCount;++index) {
                 if(!live())return fail("order-guard");
@@ -74,7 +77,11 @@ inline OrderObservation observeOrder(QQmlEngine *engine,QObject *document,const 
                 const bool called=forward.invoke(d,Qt::DirectConnection,Q_RETURN_ARG(QString,page),Q_ARG(int,index));
                 if(!live())return fail("order-guard");
                 if(!called||!reader_joined_creation::canonicalId(page))return fail("order-page");
-                if(pass==0){if(ids.contains(page))return fail("order-duplicate");ids.append(page);}
+                if(pass==0){
+                    if(seen.contains(page))return fail("order-duplicate");
+                    seen.insert(page);
+                    ids.append(page);
+                }
                 else if(page!=ids[index])return fail("order-changed");
                 if(!live())return fail("order-guard");
                 int back=-1;
@@ -90,5 +97,20 @@ inline OrderObservation observeOrder(QQmlEngine *engine,QObject *document,const 
         if(!resident::validFacts(result.facts))return fail("order-wire-facts");
         result.observed=true;return result;
     }catch(...){return fail("order-exception");}
+}
+
+// Historical facts only. In particular a presence result never clears an
+// insertion/selection reservation or a resident effect quarantine.
+inline resident::Frame observationReply(const resident::Frame &request,resident::Facts facts) {
+    resident::Frame response;response.kind=3;response.rejection=3;
+    if(request.message!=2||!resident::validFacts(facts))return response;
+    if(request.kind==0){response.kind=0;response.facts=std::move(facts);return response;}
+    if(request.kind!=2&&request.kind!=4){response.rejection=0;return response;}
+    if(!resident::validFacts(request.facts)||!resident::validId(request.target)||facts.document!=request.facts.document)return response;
+    if(request.kind==4&&!resident::validSelection(request.facts,request.target))return response;
+    if(request.kind==2&&std::find(request.facts.order.begin(),request.facts.order.end(),request.target)!=request.facts.order.end())return response;
+    response.kind=request.kind==2?2:6;response.facts=std::move(facts);
+    response.targetPresent=std::find(response.facts.order.begin(),response.facts.order.end(),request.target)!=response.facts.order.end();
+    return response;
 }
 }

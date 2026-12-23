@@ -14,21 +14,29 @@ struct Id {
 }
 Q_DECLARE_METATYPE(entry::Id)
 
-class QmlDocumentWrapper : public QObject {
+class QmlEntryWrapper : public QObject {
+    Q_OBJECT
+public:
+    using QObject::QObject;
+};
+
+class QmlDocumentWrapper : public QmlEntryWrapper {
     Q_OBJECT
     Q_PROPERTY(entry::Id id READ id CONSTANT)
     Q_PROPERTY(int pageCount READ pageCount NOTIFY pageCountChanged)
+    Q_PROPERTY(bool loadError READ loadError CONSTANT)
 public:
     entry::Id key{QStringLiteral("10000000-0000-0000-0000-000000000100")};
     QStringList pages;
     QString pageTemplate=QStringLiteral("owned-template");
     mutable std::function<void()> onRead;
     bool badRoundtrip=false, wrongCount=false;
-    explicit QmlDocumentWrapper(QObject *parent=nullptr):QObject(parent) {
+    explicit QmlDocumentWrapper(QObject *parent=nullptr):QmlEntryWrapper(parent) {
         for(int i=1;i<=8;++i) pages.append(QStringLiteral("10000000-0000-0000-0000-%1").arg(i,12,10,QLatin1Char('0')));
     }
     entry::Id id() const { read(); return key; }
     int pageCount() const { read(); return pages.size()+(wrongCount?1:0); }
+    bool loadError() const { return false; }
     Q_INVOKABLE QString idForPage(int index) const { read(); return index>=0 && index<pages.size()?pages[index]:QString(); }
     Q_INVOKABLE int pageForId(QString page) const { read(); return badRoundtrip?42:pages.indexOf(page); }
     Q_INVOKABLE QString templateForPage(int) const { read(); return pageTemplate; }
@@ -40,6 +48,7 @@ signals:
 namespace xofm { namespace libs { namespace library {
 class DocumentController : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QObject* library READ library WRITE setLibrary NOTIFY libraryChanged)
 public:
     enum Mode { Async, Sync, None, False, Throw, Duplicate } mode=Async;
     int calls=0,index=-1;
@@ -48,6 +57,11 @@ public:
     QSizeF size;
     QJSValue retained;
     std::function<void()> onCall;
+    QPointer<QObject> libraryValue;
+    QObject *library() const { return libraryValue; }
+    void setLibrary(QObject *value) {
+        if (value != libraryValue) { libraryValue = value; emit libraryChanged(); }
+    }
     Q_INVOKABLE bool addPageWithTemplateAndPageSize(entry::Id id,int insertion,QString pageTemplate,QSizeF paper,QJSValue callback,QString targetId) {
         ++calls;lastId=id;index=insertion;lastTemplate=pageTemplate;size=paper;target=targetId;retained=callback;
         const auto action=onCall;
@@ -57,6 +71,8 @@ public:
         if(mode==Throw)throw std::runtime_error("owned throw");
         return mode!=False;
     }
+signals:
+    void libraryChanged();
 };
 }}}
 

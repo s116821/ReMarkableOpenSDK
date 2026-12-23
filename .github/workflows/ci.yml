@@ -117,7 +117,7 @@ jobs:
           RESIDENT_WIRE_VECTORS: ${{ runner.temp }}/resident-vectors
         run: |
           sudo apt-get update
-          sudo apt-get install -y qt6-base-dev qt6-base-private-dev qt6-declarative-dev
+          sudo apt-get install -y qt6-base-dev qt6-base-private-dev qt6-declarative-dev qml6-module-qtquick qml6-module-qtqml-workerscript
           python -B native/rm1_observation/build_contract_test.py -v
           READ_ONLY_DISPATCH_TEST_OUTPUT="$RUNNER_TEMP/read-only-dispatch" sh native/resident/read_only_dispatch_test.sh
           cargo +1.98.1 test --locked --offline --features native-adapter --test resident_wire_vectors -- --ignored
@@ -208,12 +208,18 @@ jobs:
         env:
           ELIGIBILITY_ONLY: "true"
           RELEASE_SOURCE: ${{ github.sha }}
-      - name: Host strict build and sanitizer-backed metadata fixtures
+      - name: Host strict build and sanitizer-backed RM1 fixtures
         run: |
           set -e
           cc -std=c11 -Wall -Wextra -Werror -pedantic scripts/rm1_input_geometry.c -o "$RUNNER_TEMP/rm1-probe"
           cc -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined scripts/rm1_input_geometry_test.c -o "$RUNNER_TEMP/rm1-fixtures"
           "$RUNNER_TEMP/rm1-fixtures"
+          cc -std=c11 -Wall -Wextra -Werror -pedantic scripts/rm1_framebuffer_capture.c -o "$RUNNER_TEMP/rm1-framebuffer"
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined scripts/rm1_framebuffer_capture_test.c -o "$RUNNER_TEMP/rm1-framebuffer-fixtures"
+          "$RUNNER_TEMP/rm1-framebuffer-fixtures"
+          cc -std=c11 -Wall -Wextra -Werror -pedantic scripts/rm1_page_button.c -o "$RUNNER_TEMP/rm1-page-button"
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined scripts/rm1_page_button_test.c -o "$RUNNER_TEMP/rm1-page-button-fixtures"
+          "$RUNNER_TEMP/rm1-page-button-fixtures"
           set +e
           "$RUNNER_TEMP/rm1-probe" --invalid > "$RUNNER_TEMP/refusal"
           status=$?
