@@ -43,7 +43,8 @@ void startup() {
     if(!QMetaObject::invokeMethod(app,[app]{
         try {
             auto *gui=qobject_cast<QGuiApplication*>(app);
-            if(!gui||QThread::currentThread()!=gui->thread()||!admission->current())refuse();
+            if(!gui||QThread::currentThread()!=gui->thread()||
+               !activation||!admission||!admission->current())refuse();
             auto *backend=new remarkable::rm1_observation::ReadOnlyBackend(admission,gui);
             const QPointer<remarkable::rm1_observation::ReadOnlyBackend> guarded(backend);
             auto *endpoint=new remarkable::resident::Endpoint(activation->config(),[guarded](auto lease){

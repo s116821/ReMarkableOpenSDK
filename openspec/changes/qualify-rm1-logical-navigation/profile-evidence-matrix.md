@@ -1,7 +1,7 @@
 # RM1 profile, evidence and refusal matrix
 
-Reference: shipped SDK v0.2.0 at
-`a0c6480be6785480c2e0da76a3c06697a18efae4`. This is a prospective source
+The reference is SDK v0.22.0 at
+`9a35714643850ab2cfdc5991552ec5f5be304a6e`. This is a prospective source
 qualification matrix, not a native profile manifest or executable allowlist.
 The native RM2 profile cannot be renamed into an RM1 profile. No new API,
 runtime framework, device action or mock producer is introduced.
@@ -11,10 +11,10 @@ runtime framework, device action or mock producer is introduced.
 | Persistent identity | Uuid/PageKey/OperationId and logical adjacent requests | Baseline and metadata do not identify a current source page | Refuse missing/stale current source, target or complete ordered identity; never create a live guard from a persistent key |
 | Exact runtime | Exact-build loader/activation and artifact binding pattern | Historical ARMv7, firmware3.28.0.172, Qt6.10.3; hashes below | RM1 provider/ABI/native joins and mappings remain unqualified; same versions or ARM target do not admit the RM2 profile |
 | Kernel input metadata | Delivered read-only metadata helper and refusal approach | Historical event2/cyttsp5_mt, X0..767,Y0..1023, slots0..31 | No fresh device/orientation/contact-release mapping; bounds do not authorize input |
-| Logical gesture | LogicalDirection and existing gesture-planner interface | Delivered planner explicitly returns RM1 UnimplementedPair | Qualify one RM1 model/orientation mapping and dispatch/release path; unknown pairs remain unsupported without RM2 fallback |
+| Logical gesture | LogicalDirection and existing gesture-planner interface | Portrait RM1 side-button plan exercised on the two-page PDF | Verify the current native source, orientation and fresh adjacent target before enabling a supported path |
 | Resident transport | Revision4 frames, authenticated retained-directory peer, boot/process/nonces, absolute deadlines and journal-before-dispatch | Source contracts transfer; no RM1 endpoint is qualified | Mismatched/stale peer/profile/admission refuses before work; connection loss after effects preserves uncertainty, never replay |
 | Native current page/order | Reader join/full-order observation algorithm and fixture patterns from returned research | No qualified RM1 source/target/order producer | Validate own original Reader/document/controller, selected page and unchanged full order; unknown/stale join refuses before input |
-| Historical capture | Identity-bracketed native capture and strict owned PNG correspondence | [Physical RM1 framebuffer read](#physical-rm1-display-read) at 1404 × 1872 | A known page must still be matched to the captured pixels and orientation. The notebook window, device-pixel ratio and source identity remain unverified. |
+| Historical capture | Identity-bracketed native capture and strict owned PNG correspondence | [Physical RM1 framebuffer read](#physical-rm1-display-read) at 1404 × 1872 | Both full-screen PDF landmarks matched on 3.29.1.0. Foreground page, visit and panel settlement remain unqualified. |
 | Completion/settling | Request/result correspondence and separate target reacquisition pattern | No qualified RM1 post-transition or settling evidence | Intended target/order plus required settled render must be established independently; historical pixels alone cannot authorize writes |
 | Native selection | SelectAdjacent wire semantics and candidate implementation references | Installed RM2 insertion variant leaves native Select disabled; no RM1 route enabled | No dispatch merely because a frame can be encoded; do not substitute direct opening for logical gestures |
 | Physical lifetime | Existing resident owner retirement/quarantine and independent supervisor recovery approach | RM1 native object/control/Task lifetime and service recovery unqualified | Timeout/logical retirement is not physical callback completion; unknown owners/effects remain quarantined without write/retry |
@@ -33,9 +33,26 @@ for each capture. [Linux framebuffer API](https://docs.kernel.org/fb/api.html)
 A read of the standard framebuffer device returned all 5,271,552 bytes for
 those rows. The display settings matched before and after the read. After row
 padding was removed, the image contained 84 distinct RGB values and survived a
-lossless PNG round trip in memory. The next hardware check needs a known
-notebook page and a visible landmark to establish page identity and physical
-orientation on the first page and after one turn.
+lossless PNG round trip in memory.
+
+### Two-page PDF on firmware 3.29.1.0
+
+The [manual and SDK trials](../../../docs/rm1-framebuffer-capture.md#physical-result-on-firmware-32910)
+matched the upper-left circle, lower-right square and return to the circle.
+Page overview retained the same document and USB index zero as the first
+full-screen page. Its captured pixels matched neither full-screen reference.
+The stock backup contained the original PDF, two ordered page IDs and
+redirects `[0, 1]`. The format-1 page table has no saved visit revision.
+An index cannot distinguish the overview from a selected page.
+
+Two passive samples of the same stock session found 85 distinct files with
+executable mappings. For each, the mapped device and inode matched the file
+on disk. Eighty matched the [RM1 6.0.112 kit](https://developer.remarkable.com/links)
+by path, size and SHA-256, including the 30 files in the selected dependency
+graph. The kit lacked byte-identical copies of xochitl, the e-paper platform
+plugin, both QtWebApp libraries and libdatachannel. This records file identity
+only. Actual provider binding, startup, dynamic lifetime and display completion
+still require independent evidence.
 
 ## Observation-only source preparation checkpoint
 
@@ -103,12 +120,12 @@ requests, Manager packaging and final package matrices remain separate scope.
 
 ## Evidence references
 
-- [Exact shipped planner](https://github.com/s116821/ReMarkableOpenSDK/blob/a0c6480be6785480c2e0da76a3c06697a18efae4/src/navigation/gesture.rs)
-- [Exact installed RM2 profile](https://github.com/s116821/ReMarkableOpenSDK/blob/a0c6480be6785480c2e0da76a3c06697a18efae4/native/rm2_3_28_0_172/installed-reader-insert-v1.json)
-- [Owning resident contract](https://github.com/s116821/ReMarkableOpenSDK/blob/a0c6480be6785480c2e0da76a3c06697a18efae4/openspec/specs/resident-native-adapter/spec.md)
-- [Returned mechanism provenance](https://github.com/s116821/ReMarkableOpenSDK/blob/a0c6480be6785480c2e0da76a3c06697a18efae4/docs/native/resident-components.md)
-- [Delivered baseline collector](https://github.com/s116821/ReMarkableOpenSDK/blob/a0c6480be6785480c2e0da76a3c06697a18efae4/scripts/collect_rm1_baseline.py)
-- [Delivered metadata scope and observations](https://github.com/s116821/ReMarkableOpenSDK/blob/a0c6480be6785480c2e0da76a3c06697a18efae4/docs/rm1-input-geometry.md)
+- [Exact shipped planner](https://github.com/s116821/ReMarkableOpenSDK/blob/9a35714643850ab2cfdc5991552ec5f5be304a6e/src/navigation/gesture.rs)
+- [Exact installed RM2 profile](https://github.com/s116821/ReMarkableOpenSDK/blob/9a35714643850ab2cfdc5991552ec5f5be304a6e/native/rm2_3_28_0_172/installed-reader-insert-v1.json)
+- [Owning resident contract](https://github.com/s116821/ReMarkableOpenSDK/blob/9a35714643850ab2cfdc5991552ec5f5be304a6e/openspec/specs/resident-native-adapter/spec.md)
+- [Returned mechanism provenance](https://github.com/s116821/ReMarkableOpenSDK/blob/9a35714643850ab2cfdc5991552ec5f5be304a6e/docs/native/resident-components.md)
+- [Delivered baseline collector](https://github.com/s116821/ReMarkableOpenSDK/blob/9a35714643850ab2cfdc5991552ec5f5be304a6e/scripts/collect_rm1_baseline.py)
+- [Delivered metadata scope and observations](https://github.com/s116821/ReMarkableOpenSDK/blob/9a35714643850ab2cfdc5991552ec5f5be304a6e/docs/rm1-input-geometry.md)
 
 Source basis: exact shipped source, preserved sanitized RM1 baseline and reviewed
 metadata records. Reuse and sequencing are design judgments. No builds, native

@@ -29,6 +29,7 @@ inline resident::Frame captureReply(SourceCapture captured) {
 
 // All intermediate output and borrowed-source callbacks are confined to this
 // synchronous call. Only a completely admitted result can expose PNG bytes.
+template<reader_order::Profile profile = reader_order::Profile::Legacy>
 inline SourceCapture captureSource(QQuickWindow *inputWindow, const resident::Facts &inputExpected,
                                    const reader_identity_capture::Guard &inputPermit, int budgetMs
 #ifdef READER_IDENTITY_CAPTURE_TESTING
@@ -60,7 +61,8 @@ inline SourceCapture captureSource(QQuickWindow *inputWindow, const resident::Fa
         const QPointer<QQuickItem> root(window->contentItem());
         QPointer<QObject> readerOwner, documentOwner, controllerOwner;
         bool ownersPinned = false;
-        if (!resident::validFacts(expected) || expected.order.size() > 17 || !permit || !window || !engine)
+        if (!resident::validFacts(expected) || expected.order.size() > std::size_t(reader_order::captureLimit(profile)) ||
+            !permit || !window || !engine)
             return refuse("source-request");
         bool lost = false;
         const Guard current = [&] {
@@ -89,6 +91,7 @@ inline SourceCapture captureSource(QQuickWindow *inputWindow, const resident::Fa
         Expected identity{QUuid::fromRfc4122(expected.document).toString(QUuid::WithoutBraces),
                           QUuid::fromRfc4122(expected.page).toString(QUuid::WithoutBraces),
                           int(at - expected.order.begin()), int(expected.order.size())};
+        identity.profile = profile;
         unsigned samples = 0;
         identity.sourceCheck = [&](QObject *reader, QObject *document, QObject *controller, const QVariant &actualId,
                                    const reader_selected::Observation &joined, const Guard &borrowed) {
@@ -102,7 +105,7 @@ inline SourceCapture captureSource(QQuickWindow *inputWindow, const resident::Fa
             }
             if (!current() || samples >= 2) { lost = true; return false; }
             const Guard joinedPermit = [&] { return current() && borrowed && borrowed() && current(); };
-            auto order = observeOrder(engine, joinedDocument, actualId, joined, joinedPermit);
+            auto order = observeOrder(engine, joinedDocument, actualId, joined, joinedPermit, profile);
             if (!order.observed || !sameFacts(order.facts, expected) || !joinedPermit()) {
                 lost = true; return false;
             }
@@ -120,9 +123,11 @@ inline SourceCapture captureSource(QQuickWindow *inputWindow, const resident::Fa
         // The outer gate and QObject/root pins outlive the inner identity run.
         // No borrowed source callback is retained, including during publication.
         if (!result.identity.captured || samples != 2 || !current()) return refuse("source-capture");
+        // The private sink hashes every append. Moving its buffer cannot change
+        // the bytes, and captureReply verifies the owned image before publication.
         auto bytes = sink.takeOwned();
         if (bytes.isEmpty() || bytes.size() != result.identity.encoded ||
-            QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() != result.identity.sha || !current())
+            sink.digest() != result.identity.sha || !current())
             return refuse("source-publication");
         result.png = std::move(bytes);
         return result;

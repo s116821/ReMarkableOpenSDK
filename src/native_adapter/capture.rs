@@ -1,6 +1,6 @@
 //! Owned, validated historical capture evidence. This type cannot grant a
 //! PageObservation, input epoch, native write lease or persistence guarantee.
-use super::{ProtocolError, ReaderFacts, Result};
+use super::{MAX_EDITOR_CAPTURE_PAGES, ProtocolError, ReaderFacts, Result};
 use sha2::{Digest, Sha256};
 use std::io::Cursor;
 
@@ -26,7 +26,7 @@ impl HistoricalCapture {
         png: Vec<u8>,
         sha256: [u8; 32],
     ) -> Result<Self> {
-        if before != after || before.order().len() > 17 {
+        if before != after || before.order().len() > MAX_EDITOR_CAPTURE_PAGES {
             return Err(ProtocolError::InvalidOrder);
         }
         Ok(Self {

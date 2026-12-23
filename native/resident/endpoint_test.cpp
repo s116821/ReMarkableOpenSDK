@@ -51,6 +51,10 @@ int main(int argc,char **argv) {
             if(request.kind==0)need(endpoint->finish(lease,facts));
             else if(request.kind==5)need(endpoint->finish(lease,vector(vectors,19)));
             else if(request.kind==6)need(endpoint->finish(lease,vector(vectors,22)));
+            else if(request.kind==16) {
+                // Feedback must not require the editor to reply before the client moves on.
+                std::puts("progress-received");std::fflush(stdout);
+            }
             else if(request.kind==3||request.kind==4) {
                 // Owned wire fixture only: no Reader, navigation or native authority.
                 Frame answer;answer.facts=request.facts;

@@ -75,7 +75,8 @@ public:
 };
 static int serveOwnedCapture(QGuiApplication &app,int peerPid,bool reorder) {
     using namespace remarkable::resident;
-    CaptureFixture fixture;OwnedCanvas canvas(fixture.window.contentItem());
+    // Use the complete post-insertion order over the actual Qt/Rust socket.
+    CaptureFixture fixture(257);OwnedCanvas canvas(fixture.window.contentItem());
     QTemporaryDir directory;check(directory.isValid(),"owned server directory");
     EndpointConfig config;config.directory=directory.path();config.peerUid=::geteuid();
     config.peerPid=peerPid;config.peerStart=processStart(peerPid);config.operationBudgetMs=20000;
@@ -89,8 +90,8 @@ static int serveOwnedCapture(QGuiApplication &app,int peerPid,bool reorder) {
         else if(lease->request().kind==5) {
             auto test=fixture.boundary();
             test.grab=[&](QQuickWindow *window){++fixture.grabs;return window->grabWindow();};
-            if(reorder)fixture.before=[&](unsigned n){if(n==2)fixture.doc->pages.swapItemsAt(0,2);};
-            reply=remarkable::rm2_3_28_0_172::captureReply(captureSource(&fixture.window,lease->request().facts,
+            if(reorder)fixture.before=[&](unsigned n){if(n==2)fixture.doc->pages.swapItemsAt(255,256);};
+            reply=remarkable::rm2_3_28_0_172::captureReply(captureSource<reader_order::Profile::Editor>(&fixture.window,lease->request().facts,
                 [lease]{return lease->active();},20000,test));
         } else if(lease->request().kind==6) {
             // Deliberately unusable Reader facts: visual evidence needs none.
@@ -150,6 +151,12 @@ int main(int argc, char **argv) {
         CaptureFixture f(18);
         const auto result = captureSource(&f.window, f.facts(), [] { return true; }, 20000, f.boundary());
         check(!result.captured() && result.png.isEmpty() && f.samples == 0, "profile count bound before join");
+    }
+    {
+        CaptureFixture f(258);
+        const auto result = captureSource<reader_order::Profile::Editor>(
+            &f.window, f.facts(), [] { return true; }, 20000, f.boundary());
+        check(!result.captured() && !f.samples && !f.grabs, "editor order overflow refuses before capture");
     }
     for (int budget : {0, 20001}) {
         CaptureFixture f;

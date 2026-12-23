@@ -127,18 +127,7 @@ void validatePng(Output &output, const Result &r) {
 
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
-    // The pinned host image omits optional QML module files. This original
-    // QObject registration supplies only the owned fixed helper's QtObject.
-    qmlRegisterType<QObject>("QtQml", 2, 0, "QtObject");
-    qmlRegisterModule("QtQml.WorkerScript", 2, 0);
-    qmlRegisterModule("QtQml.Models", 2, 0);
-    qmlRegisterModule("QtQml.WorkerScript", QT_VERSION_MAJOR, QT_VERSION_MINOR);
-    qmlRegisterModule("QtQml.Models", QT_VERSION_MAJOR, QT_VERSION_MINOR);
-    qmlRegisterType<QObject>("OwnedProbe", 1, 0, "QtObject");
-    qmlRegisterType<QQuickItem>("OwnedProbe", 1, 0, "Item");
-    qmlRegisterType<FocusFixture>("OwnedProbe", 1, 0, "FocusScope");
-    qmlRegisterType<SceneView>("OwnedProbe", 1, 0, "SceneFixture");
-    registerCreationFixture();
+    registerSelectedViewFixture();
     try {
         scenario("real-samples-known-pixels", [] {
             Owned o; Output output; int grabs = 0; const auto hooks = fake(grabs);

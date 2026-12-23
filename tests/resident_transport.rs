@@ -15,6 +15,90 @@ use std::time::{Duration, Instant};
 mod capture_support;
 
 #[test]
+fn progress_draft_wait_has_only_the_ordinary_draft_reply() {
+    let f = Fixture::new();
+    let binding = DraftBinding {
+        page: facts().page(),
+        key_combination: 0,
+        commit: "\n".into(),
+        before: "Title\n\n".into(),
+        after: "Q: 24 / 6\nA: 4".into(),
+    };
+    let expected = Command::WaitForDraftWithProgress(binding.clone());
+    let draft = OperationId(id(63));
+    let submitted = Reply::DraftSubmitted {
+        draft,
+        revision: 1,
+        text: "double that".into(),
+    };
+    let (submit, wait) = mpsc::channel();
+    let (sent, receive) = mpsc::channel();
+    let peer = f.peer({
+        let submitted = submitted.clone();
+        move |mut stream| {
+            let request = read_frame(&mut stream);
+            assert_eq!(request.message, Message::Request(expected));
+            wait.recv_timeout(Duration::from_secs(2)).unwrap();
+            stream
+                .write_all(&response(&request, submitted).encode().unwrap())
+                .unwrap();
+            sent.send(()).unwrap();
+
+            let ack = read_frame(&mut stream);
+            assert_eq!(
+                ack.message,
+                Message::Request(Command::AcknowledgeDraft {
+                    draft,
+                    retained: false,
+                })
+            );
+            stream
+                .write_all(&response(&ack, Reply::DraftPreserved).encode().unwrap())
+                .unwrap();
+        }
+    });
+    let mut client = f.connect(scope()).unwrap();
+    client
+        .start_wait_for_draft_with_progress(
+            OperationId(id(62)),
+            binding,
+            deadline(),
+            &mut || Ok(()),
+        )
+        .unwrap();
+    assert!(!client.draft_ready().unwrap());
+    assert_eq!(
+        client
+            .finish_wait_for_draft(deadline(), &mut || Ok(()))
+            .unwrap(),
+        None
+    );
+    submit.send(()).unwrap();
+    receive.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(
+        client
+            .finish_wait_for_draft(deadline(), &mut || Ok(()))
+            .unwrap(),
+        Some(submitted)
+    );
+    assert_eq!(
+        client
+            .execute(
+                OperationId(id(64)),
+                Command::AcknowledgeDraft {
+                    draft,
+                    retained: false,
+                },
+                deadline(),
+                |_, _| Ok(()),
+            )
+            .unwrap(),
+        Reply::DraftPreserved
+    );
+    peer.join().unwrap();
+}
+
+#[test]
 fn capture_delivery_validates_image_source_and_wire_correspondence() {
     for visual in [false, true] {
         for fault in 0..7 {

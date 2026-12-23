@@ -64,6 +64,463 @@ fn inserted() -> Reply {
     }
 }
 
+fn text_insertion() -> TextInsertion {
+    TextInsertion {
+        page: facts().page(),
+        before: "Q: What?".into(),
+        after: "\nEarlier exchange".into(),
+        text: "\nA: Café.".into(),
+    }
+}
+
+#[test]
+fn text_edits_require_v4_and_correlate_mutation_replies() {
+    for (command, confirmation, code, wrong) in [
+        (
+            Command::InsertText(text_insertion()),
+            Reply::TextInserted,
+            15,
+            Reply::TextRemoved,
+        ),
+        (
+            Command::RemoveText(text_insertion()),
+            Reply::TextRemoved,
+            16,
+            Reply::TextInserted,
+        ),
+    ] {
+        assert!(command.is_effectful());
+        let debug = format!("{command:?}");
+        for private in ["What?", "Earlier exchange", "Café"] {
+            assert!(!debug.contains(private));
+        }
+
+        let mut client = session();
+        let operation = OperationId(id(95));
+        let request = client.begin(operation, command.clone()).unwrap();
+        let bytes = request.encode().unwrap();
+        assert_eq!(Frame::decode(&bytes[4..]).unwrap(), request);
+        let history = HistoricalFrame::decode(&bytes).unwrap();
+        assert!(!format!("{history:?}").contains("bytes:"));
+
+        let reply = response(&request, confirmation.clone());
+        let encoded_reply = reply.encode().unwrap();
+        assert_eq!(encoded_reply.last(), Some(&code));
+        assert_eq!(Frame::decode(&encoded_reply[4..]).unwrap(), reply);
+        for mut frame in [bytes, encoded_reply] {
+            for revision in [1u16, 2, 3] {
+                frame[8..10].copy_from_slice(&revision.to_be_bytes());
+                assert!(HistoricalFrame::decode(&frame).is_err());
+            }
+        }
+        assert_eq!(
+            client.complete(&response(&request, wrong)),
+            Err(ProtocolError::WrongResponse)
+        );
+        assert_eq!(client.complete(&reply), Ok(confirmation));
+
+        let request = client.begin(OperationId(id(97)), command.clone()).unwrap();
+        let rejected = Reply::Rejected(Rejection::ExecutorBeforeMutation);
+        assert_eq!(
+            client.complete(&response(&request, rejected.clone())),
+            Ok(rejected)
+        );
+
+        let operation = OperationId(id(98));
+        let request = client.begin(operation, command).unwrap();
+        assert_eq!(
+            client.complete(&response(&request, Reply::Indeterminate)),
+            Ok(Reply::Indeterminate)
+        );
+        assert_eq!(
+            client.close(),
+            LostRequest::Indeterminate {
+                operation,
+                request_sha256: request.fingerprint().unwrap(),
+            }
+        );
+    }
+}
+
+#[test]
+fn show_pending_is_page_scoped_and_correlates_the_v4_reply() {
+    let page = facts().page();
+    let command = Command::ShowPending(page);
+    assert!(!command.is_effectful());
+
+    let mut client = session();
+    let request = client.begin(OperationId(id(95)), command.clone()).unwrap();
+    let bytes = request.encode().unwrap();
+    let request_tail = &bytes[bytes.len() - 33..];
+    assert_eq!(request_tail[0], 16);
+    assert_eq!(&request_tail[1..17], page.document.as_bytes());
+    assert_eq!(&request_tail[17..], page.page.as_bytes());
+    let reply = response(&request, Reply::PendingShown);
+    let reply_bytes = reply.encode().unwrap();
+    assert_eq!(reply_bytes.last(), Some(&19));
+    assert_eq!(reply_bytes.len(), bytes.len());
+    for (encoded, frame) in [(&bytes, &request), (&reply_bytes, &reply)] {
+        assert_eq!(&Frame::decode(&encoded[4..]).unwrap(), frame);
+        for revision in [1u16, 2, 3] {
+            let mut legacy = encoded.to_vec();
+            legacy[8..10].copy_from_slice(&revision.to_be_bytes());
+            assert!(HistoricalFrame::decode(&legacy).is_err());
+        }
+        let mut extra = encoded[4..].to_vec();
+        extra.push(0);
+        assert!(Frame::decode(&extra).is_err());
+    }
+    for offset in [32, 16] {
+        let mut nil = bytes[4..].to_vec();
+        let start = nil.len() - offset;
+        nil[start..start + 16].fill(0);
+        assert_eq!(Frame::decode(&nil), Err(ProtocolError::InvalidIdentity));
+    }
+
+    assert_eq!(
+        client.complete(&response(&request, Reply::Observed(facts()))),
+        Err(ProtocolError::WrongResponse)
+    );
+    let wrong_digest = Frame {
+        message: Message::Response {
+            request_sha256: [0; 32],
+            reply: Reply::PendingShown,
+        },
+        ..request.clone()
+    };
+    assert_eq!(
+        client.complete(&wrong_digest),
+        Err(ProtocolError::WrongResponse)
+    );
+    assert_eq!(client.complete(&reply), Ok(Reply::PendingShown));
+    let next = client.begin(OperationId(id(96)), Command::Observe).unwrap();
+    assert_eq!(
+        client.complete(&response(&next, Reply::PendingShown)),
+        Err(ProtocolError::WrongResponse)
+    );
+    assert_eq!(
+        client.complete(&response(&next, Reply::Observed(facts()))),
+        Ok(Reply::Observed(facts()))
+    );
+    client.begin(OperationId(id(97)), command).unwrap();
+    assert_eq!(client.close(), LostRequest::NoPendingMutation);
+}
+
+#[test]
+fn previous_ink_correlates_whole_crossing_bounds_without_mutation() {
+    let selected = facts().page();
+    let previous = id(1);
+    let region = InkRect {
+        x: 400,
+        y: 500,
+        width: 24,
+        height: 30,
+    };
+    let command = Command::InspectPreviousInk {
+        selected,
+        previous,
+        region,
+    };
+    assert!(!command.is_effectful());
+    assert!(!format!("{command:?}").contains("400"));
+    let mut client = session();
+    let request = client.begin(OperationId(id(95)), command.clone()).unwrap();
+    let bytes = request.encode().unwrap();
+    assert_eq!(Frame::decode(&bytes[4..]).unwrap(), request);
+    let mut expected_request = vec![15];
+    expected_request.extend(selected.document.as_bytes());
+    expected_request.extend(selected.page.as_bytes());
+    expected_request.extend(previous.as_bytes());
+    expected_request.extend([1, 144, 1, 244, 0, 24, 0, 30]);
+    assert!(bytes.ends_with(&expected_request));
+
+    let crossing = InkRect { x: 390, ..region };
+    let whole = Reply::PreviousInk(vec![crossing]);
+    assert!(!format!("{whole:?}").contains("390"));
+    let reply = response(&request, whole.clone());
+    let encoded_reply = reply.encode().unwrap();
+    assert!(encoded_reply.ends_with(&[18, 0, 1, 1, 134, 1, 244, 0, 24, 0, 30]));
+    assert_eq!(Frame::decode(&encoded_reply[4..]).unwrap(), reply);
+    for mut frame in [bytes, encoded_reply] {
+        for revision in [1u16, 2, 3] {
+            frame[8..10].copy_from_slice(&revision.to_be_bytes());
+            assert!(HistoricalFrame::decode(&frame).is_err());
+        }
+    }
+    let outside = InkRect { x: 424, ..region };
+    for wrong in [Reply::Observed(facts()), Reply::PreviousInk(vec![outside])] {
+        assert_eq!(
+            client.complete(&response(&request, wrong)),
+            Err(ProtocolError::WrongResponse)
+        );
+    }
+    assert_eq!(client.complete(&reply), Ok(whole));
+    let empty = client.begin(OperationId(id(96)), command).unwrap();
+    assert_eq!(
+        client.complete(&response(&empty, Reply::PreviousInk(vec![]))),
+        Ok(Reply::PreviousInk(vec![]))
+    );
+    let observation = client.begin(OperationId(id(97)), Command::Observe).unwrap();
+    assert_eq!(
+        client.complete(&response(&observation, Reply::PreviousInk(vec![crossing]))),
+        Err(ProtocolError::WrongResponse)
+    );
+}
+
+#[test]
+fn previous_ink_refuses_invalid_rectangles_pages_and_counts() {
+    let selected = facts().page();
+    let region = InkRect {
+        x: 1403,
+        y: 1871,
+        width: 1,
+        height: 1,
+    };
+    let mut client = session();
+    let request = client
+        .begin(
+            OperationId(id(95)),
+            Command::InspectPreviousInk {
+                selected,
+                previous: id(1),
+                region,
+            },
+        )
+        .unwrap();
+    let bytes = request.encode().unwrap();
+    let rect_offset = bytes.len() - 8;
+    let previous_offset = rect_offset - 16;
+    let mut missing = bytes.clone();
+    missing[previous_offset..rect_offset].fill(0);
+    assert_eq!(
+        Frame::decode(&missing[4..]),
+        Err(ProtocolError::InvalidIdentity)
+    );
+    let mut identical = bytes.clone();
+    identical[previous_offset..rect_offset].copy_from_slice(selected.page.as_bytes());
+    assert_eq!(
+        Frame::decode(&identical[4..]),
+        Err(ProtocolError::InvalidIdentity)
+    );
+    let invalid_request = Frame {
+        message: Message::Request(Command::InspectPreviousInk {
+            selected,
+            previous: selected.page,
+            region,
+        }),
+        ..request.clone()
+    };
+    assert_eq!(
+        invalid_request.encode(),
+        Err(ProtocolError::InvalidIdentity)
+    );
+
+    let valid_reply = response(&request, Reply::PreviousInk(vec![region]));
+    let reply_bytes = valid_reply.encode().unwrap();
+    for width in [0u16, 2, u16::MAX] {
+        let invalid_rect = InkRect { width, ..region };
+        let invalid_request = Frame {
+            message: Message::Request(Command::InspectPreviousInk {
+                selected,
+                previous: id(1),
+                region: invalid_rect,
+            }),
+            ..request.clone()
+        };
+        let invalid_reply = response(&request, Reply::PreviousInk(vec![invalid_rect]));
+        for frame in [invalid_request, invalid_reply] {
+            assert_eq!(frame.encode(), Err(ProtocolError::Malformed));
+        }
+        for mut frame in [bytes.clone(), reply_bytes.clone()] {
+            let width_offset = frame.len() - 4;
+            frame[width_offset..width_offset + 2].copy_from_slice(&width.to_be_bytes());
+            assert_eq!(Frame::decode(&frame[4..]), Err(ProtocolError::Malformed));
+        }
+    }
+
+    let max_reply = response(&request, Reply::PreviousInk(vec![region; 512]));
+    let max_bytes = max_reply.encode().unwrap();
+    assert_eq!(Frame::decode(&max_bytes[4..]).unwrap(), max_reply);
+    assert_eq!(
+        response(&request, Reply::PreviousInk(vec![region; 513])).encode(),
+        Err(ProtocolError::TooLarge)
+    );
+    let mut too_many = reply_bytes;
+    let count_offset = too_many.len() - 10;
+    too_many[count_offset..count_offset + 2].copy_from_slice(&513u16.to_be_bytes());
+    assert_eq!(Frame::decode(&too_many[4..]), Err(ProtocolError::TooLarge));
+}
+
+#[test]
+fn only_the_issuing_session_can_acknowledge_its_pending_draft_once() {
+    let binding = DraftBinding {
+        page: facts().page(),
+        key_combination: 0,
+        commit: "\n".into(),
+        before: "Title\n\n".into(),
+        after: "A: 4".into(),
+    };
+    for wait in [
+        Command::WaitForDraft(binding.clone()),
+        Command::WaitForDraftWithProgress(binding.clone()),
+        Command::WaitForDraftWithHint(binding),
+    ] {
+        check_wait_acknowledgement(wait);
+    }
+}
+
+fn check_wait_acknowledgement(wait: Command) {
+    let mut client = session();
+    assert!(!wait.is_effectful());
+    let request = client.begin(OperationId(id(90)), wait.clone()).unwrap();
+    let refusal = Reply::Rejected(Rejection::UnknownIdentity);
+    assert_eq!(
+        client.complete(&response(&request, refusal.clone())),
+        Ok(refusal)
+    );
+    let request = client.begin(OperationId(id(91)), wait.clone()).unwrap();
+    let draft = OperationId(id(92));
+    let submitted = Reply::DraftSubmitted {
+        draft,
+        revision: 5,
+        text: "double that".into(),
+    };
+    assert!(!format!("{submitted:?}").contains("double that"));
+    for wrong in [
+        Reply::PendingShown,
+        Reply::Indeterminate,
+        Reply::ReplacementSubmitted {
+            submission: draft,
+            revision: 5,
+            text: "double that".into(),
+        },
+    ] {
+        assert_eq!(
+            client.complete(&response(&request, wrong)),
+            Err(ProtocolError::WrongResponse)
+        );
+    }
+    client.complete(&response(&request, submitted)).unwrap();
+    for edit in [
+        Command::InsertText(text_insertion()),
+        Command::RemoveText(text_insertion()),
+        wait,
+    ] {
+        assert_eq!(
+            client.prepare(OperationId(id(95)), edit),
+            Err(ProtocolError::Busy)
+        );
+    }
+    let ack = Command::AcknowledgeDraft {
+        draft,
+        retained: true,
+    };
+    assert!(ack.is_effectful());
+    assert!(
+        !Command::AcknowledgeDraft {
+            draft,
+            retained: false
+        }
+        .is_effectful()
+    );
+    assert!(session().prepare(OperationId(id(93)), ack.clone()).is_err());
+    let wrong = Command::AcknowledgeDraft {
+        draft: OperationId(id(87)),
+        retained: true,
+    };
+    assert!(client.prepare(OperationId(id(93)), wrong).is_err());
+    let request = client.begin(OperationId(id(93)), ack.clone()).unwrap();
+    client
+        .complete(&response(&request, Reply::DraftPreserved))
+        .unwrap();
+    assert!(client.prepare(OperationId(id(94)), ack).is_err());
+}
+
+#[test]
+fn a_submitted_replacement_does_not_authorize_a_clear() {
+    let binding = DraftBinding {
+        page: facts().page(),
+        key_combination: 0x05000004,
+        commit: String::new(),
+        before: "Title\n\n".into(),
+        after: "Q: café\nA: 4".into(),
+    };
+    let wait = |span| Command::WaitForDraftOrReplacement {
+        binding: binding.clone(),
+        span,
+    };
+    let mut client = session();
+    let id1 = OperationId(id(91));
+    for span in [0..8, 2..3, 3..3, 3..7, 7..8, 3..100] {
+        assert_eq!(
+            client.prepare(id1, wait(span)),
+            Err(ProtocolError::Malformed)
+        );
+    }
+
+    let submission = OperationId(id(92));
+    let edit = |text: &str| Reply::ReplacementSubmitted {
+        submission,
+        revision: 5,
+        text: text.into(),
+    };
+    let replacement = edit("caffè");
+    assert!(!format!("{replacement:?}").contains("caffè"));
+    let mut legacy = session();
+    let ordinary = legacy
+        .begin(id1, Command::WaitForDraft(binding.clone()))
+        .unwrap();
+    assert_eq!(
+        legacy.complete(&response(&ordinary, replacement.clone())),
+        Err(ProtocolError::WrongResponse)
+    );
+    let request = client.begin(id1, wait(3..8)).unwrap();
+    for wrong in [
+        response(&ordinary, replacement.clone()),
+        response(&request, edit("café")),
+    ] {
+        assert_eq!(client.complete(&wrong), Err(ProtocolError::WrongResponse));
+    }
+    let reply = response(&request, replacement.clone());
+    assert_eq!(client.complete(&reply), Ok(replacement));
+    assert_eq!(client.complete(&reply), Err(ProtocolError::WrongResponse));
+    let clear = Command::AcknowledgeDraft {
+        draft: submission,
+        retained: true,
+    };
+    assert_eq!(
+        client.prepare(OperationId(id(93)), clear),
+        Err(ProtocolError::WrongResponse)
+    );
+
+    // The same listener still offers a clear for an ordinary top insertion.
+    let next = client.begin(OperationId(id(94)), wait(3..8)).unwrap();
+    let draft = OperationId(id(95));
+    client
+        .complete(&response(
+            &next,
+            Reply::DraftSubmitted {
+                draft,
+                revision: 6,
+                text: "double that".into(),
+            },
+        ))
+        .unwrap();
+    assert_eq!(
+        client.prepare(OperationId(id(96)), wait(3..8)),
+        Err(ProtocolError::Busy)
+    );
+    client
+        .begin(
+            OperationId(id(96)),
+            Command::AcknowledgeDraft {
+                draft,
+                retained: true,
+            },
+        )
+        .unwrap();
+}
+
 #[test]
 fn every_fragment_boundary_and_coalesced_frames() {
     let frame = session()

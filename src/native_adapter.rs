@@ -5,6 +5,7 @@
 use crate::{OperationId, PageKey, Uuid};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
+use std::ops::Range;
 
 #[cfg(target_os = "linux")]
 pub mod transport;
@@ -20,6 +21,11 @@ pub const MAX_FRAME: usize = 65_536;
 /// Largest payload; only source/visual image replies may exceed MAX_FRAME.
 pub const MAX_CAPTURE_FRAME: usize = MAX_CAPTURE_PNG + MAX_FRAME;
 pub const MAX_PAGES: usize = 2_048;
+/// Maximum original order admitted for insertion by the supervised Qt editor.
+pub const MAX_EDITOR_ORIGINAL_PAGES: usize = 256;
+/// Maximum editor capture order, including the page added by an insertion.
+pub const MAX_EDITOR_CAPTURE_PAGES: usize = MAX_EDITOR_ORIGINAL_PAGES + 1;
+const MAX_LEGACY_CAPTURE_PAGES: usize = 17;
 const MAGIC: &[u8; 4] = b"RSDK";
 
 /// One-use launch admission for an independently verified native artifact.
@@ -198,6 +204,140 @@ impl SelectAdjacent {
     }
 }
 
+/// Saved conversation context and the deliberate action that submits a draft.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DraftBinding {
+    pub page: PageKey,
+    pub key_combination: u32,
+    pub commit: String,
+    pub before: String,
+    pub after: String,
+}
+impl DraftBinding {
+    fn validate(&self) -> Result<()> {
+        if self.key_combination > i32::MAX as u32
+            || (self.key_combination == 0 && self.commit.is_empty())
+            || self.before.is_empty()
+            || [&self.commit, &self.before, &self.after]
+                .iter()
+                .any(|text| text.contains('\0'))
+        {
+            return Err(ProtocolError::Malformed);
+        }
+        if self.commit.len() > 32 || self.before.len().saturating_add(self.after.len()) > 60_000 {
+            return Err(ProtocolError::TooLarge);
+        }
+        Ok(())
+    }
+
+    fn replaced_text(&self, span: &Range<u16>) -> Result<&str> {
+        self.after
+            .get(usize::from(span.start)..usize::from(span.end))
+            .filter(|text| span.start != 0 && !text.trim().is_empty())
+            .ok_or(ProtocolError::Malformed)
+    }
+}
+impl std::fmt::Debug for DraftBinding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DraftBinding")
+            .field("page", &self.page)
+            .field("key_combination", &self.key_combination)
+            .finish_non_exhaustive()
+    }
+}
+/// One plain-text span between two exact strings on the selected page.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TextSpan {
+    pub page: PageKey,
+    pub before: String,
+    pub after: String,
+    pub text: String,
+}
+/// The existing insertion API uses the same span as removal.
+pub use TextSpan as TextInsertion;
+
+impl TextSpan {
+    fn validate(&self) -> Result<()> {
+        if self.before.is_empty()
+            || self.text.trim().is_empty()
+            || [&self.before, &self.after, &self.text]
+                .iter()
+                .any(|text| text.contains('\0'))
+        {
+            return Err(ProtocolError::Malformed);
+        }
+        if self.text.len() > 16_384
+            || self
+                .before
+                .len()
+                .saturating_add(self.after.len())
+                .saturating_add(self.text.len())
+                > 60_000
+        {
+            return Err(ProtocolError::TooLarge);
+        }
+        Ok(())
+    }
+}
+impl std::fmt::Debug for TextSpan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextSpan")
+            .field("page", &self.page)
+            .finish_non_exhaustive()
+    }
+}
+
+fn validate_submitted_draft(revision: u32, text: &str) -> Result<()> {
+    if revision > i32::MAX as u32 || text.contains('\0') || text.trim().is_empty() {
+        return Err(ProtocolError::Malformed);
+    }
+    if text.len() > 4096 {
+        return Err(ProtocolError::TooLarge);
+    }
+    Ok(())
+}
+
+const MAX_INK_RECTS: usize = 512;
+
+/// Whole ink bounds in the 1404 by 1872 portrait raster, with exclusive ends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct InkRect {
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub height: u16,
+}
+
+impl std::fmt::Debug for InkRect {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InkRect").finish_non_exhaustive()
+    }
+}
+
+impl InkRect {
+    fn right(self) -> u32 {
+        u32::from(self.x) + u32::from(self.width)
+    }
+
+    fn bottom(self) -> u32 {
+        u32::from(self.y) + u32::from(self.height)
+    }
+
+    fn validate(self) -> Result<()> {
+        if self.width == 0 || self.height == 0 || self.right() > 1404 || self.bottom() > 1872 {
+            return Err(ProtocolError::Malformed);
+        }
+        Ok(())
+    }
+
+    fn intersects(self, other: Self) -> bool {
+        u32::from(self.x) < other.right()
+            && u32::from(other.x) < self.right()
+            && u32::from(self.y) < other.bottom()
+            && u32::from(other.y) < self.bottom()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     /// Explicit development ordinary Reader close. Not save completion.
@@ -215,6 +355,14 @@ pub enum Command {
     CaptureVisual,
     /// Read-only capture bracketed by two full-order source samples.
     CaptureSource(ReaderFacts),
+    /// Observe whole ink bounds on the immediately preceding page in the same document.
+    InspectPreviousInk {
+        selected: PageKey,
+        previous: Uuid,
+        region: InkRect,
+    },
+    /// Show transient progress on the active editor for this page.
+    ShowPending(PageKey),
     InsertAfter(InsertAfter),
     /// Read-only; target presence cannot by itself establish attribution.
     Reconcile(InsertAfter),
@@ -222,6 +370,24 @@ pub enum Command {
     /// Read-only correspondence for the exact original present-target request.
     /// Presence/current selection cannot settle an uncertain effect.
     ReconcileSelection(SelectAdjacent),
+    InsertText(TextInsertion),
+    /// Remove exactly this span from the live field. The caller owns edit eligibility.
+    RemoveText(TextSpan),
+    WaitForDraft(DraftBinding),
+    /// Wait for an ordinary draft with optional temporary editor progress.
+    WaitForDraftWithProgress(DraftBinding),
+    /// Wait for an ordinary draft with an optional submission hint.
+    WaitForDraftWithHint(DraftBinding),
+    /// Also accept an edit to one known span in `binding.after`.
+    /// The half-open UTF-8 byte range must leave an unchanged prefix in the suffix.
+    WaitForDraftOrReplacement {
+        binding: DraftBinding,
+        span: Range<u16>,
+    },
+    AcknowledgeDraft {
+        draft: OperationId,
+        retained: bool,
+    },
 }
 impl Command {
     pub fn is_effectful(&self) -> bool {
@@ -229,7 +395,14 @@ impl Command {
         if matches!(self, Self::CloseOrdinary(_) | Self::ReopenFixture(_)) {
             return true;
         }
-        matches!(self, Self::InsertAfter(_) | Self::SelectAdjacent(_))
+        matches!(
+            self,
+            Self::InsertAfter(_)
+                | Self::SelectAdjacent(_)
+                | Self::InsertText(_)
+                | Self::RemoveText(_)
+                | Self::AcknowledgeDraft { retained: true, .. }
+        )
     }
 }
 
@@ -242,7 +415,7 @@ pub enum Rejection {
     Capacity,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Reply {
     #[cfg(feature = "development-native-close")]
     OrdinaryCloseDispatched,
@@ -254,6 +427,9 @@ pub enum Reply {
     Observed(ReaderFacts),
     Captured(HistoricalCapture),
     VisualCaptured(HistoricalVisual),
+    /// Historical whole ink bounds. This observation grants no authority to edit.
+    PreviousInk(Vec<InkRect>),
+    PendingShown,
     /// Attributed native forward plus exact after-order, NOT durable commit.
     InsertionObserved {
         target: PageKey,
@@ -271,6 +447,90 @@ pub enum Reply {
         current: ReaderFacts,
         target_present: bool,
     },
+    DraftSubmitted {
+        draft: OperationId,
+        revision: u32,
+        text: String,
+    },
+    /// The user submitted an edit in place. This ID never authorizes a clear.
+    ReplacementSubmitted {
+        submission: OperationId,
+        revision: u32,
+        text: String,
+    },
+    DraftPreserved,
+    DraftCleared,
+    /// Exact live edit confirmed. Disk persistence requires separate evidence.
+    TextInserted,
+    /// Exact live removal confirmed. Disk persistence requires separate evidence.
+    TextRemoved,
+}
+
+impl std::fmt::Debug for Reply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            #[cfg(feature = "development-native-close")]
+            Self::OrdinaryCloseDispatched => f.write_str("OrdinaryCloseDispatched"),
+            #[cfg(feature = "development-native-close")]
+            Self::FixtureReopenDispatched => f.write_str("FixtureReopenDispatched"),
+            #[cfg(feature = "development-native-close")]
+            Self::ClosedObserved => f.write_str("ClosedObserved"),
+            Self::Observed(facts) => f.debug_tuple("Observed").field(facts).finish(),
+            Self::Captured(capture) => f.debug_tuple("Captured").field(capture).finish(),
+            Self::VisualCaptured(capture) => {
+                f.debug_tuple("VisualCaptured").field(capture).finish()
+            }
+            Self::PreviousInk(rects) => f.debug_tuple("PreviousInk").field(&rects.len()).finish(),
+            Self::PendingShown => f.write_str("PendingShown"),
+            Self::InsertionObserved {
+                target,
+                after_order,
+            } => f
+                .debug_struct("InsertionObserved")
+                .field("target", target)
+                .field("after_order", after_order)
+                .finish(),
+            Self::Reconciled {
+                current,
+                target_present,
+            } => f
+                .debug_struct("Reconciled")
+                .field("current", current)
+                .field("target_present", target_present)
+                .finish(),
+            Self::Rejected(reason) => f.debug_tuple("Rejected").field(reason).finish(),
+            Self::Indeterminate => f.write_str("Indeterminate"),
+            Self::TargetObserved(facts) => f.debug_tuple("TargetObserved").field(facts).finish(),
+            Self::SelectionReconciled {
+                current,
+                target_present,
+            } => f
+                .debug_struct("SelectionReconciled")
+                .field("current", current)
+                .field("target_present", target_present)
+                .finish(),
+            Self::DraftSubmitted {
+                draft, revision, ..
+            } => f
+                .debug_struct("DraftSubmitted")
+                .field("draft", draft)
+                .field("revision", revision)
+                .finish_non_exhaustive(),
+            Self::ReplacementSubmitted {
+                submission,
+                revision,
+                ..
+            } => f
+                .debug_struct("ReplacementSubmitted")
+                .field("submission", submission)
+                .field("revision", revision)
+                .finish_non_exhaustive(),
+            Self::DraftPreserved => f.write_str("DraftPreserved"),
+            Self::DraftCleared => f.write_str("DraftCleared"),
+            Self::TextInserted => f.write_str("TextInserted"),
+            Self::TextRemoved => f.write_str("TextRemoved"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -298,11 +558,20 @@ pub struct Frame {
 /// permission to replay a request. In particular, re-encoding `frame()` uses the
 /// current protocol and must never replace `encoded()` or `fingerprint()` when
 /// validating an original journal entry or its response correlation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct HistoricalFrame {
     frame: Frame,
     revision: u16,
     bytes: Vec<u8>,
+}
+impl std::fmt::Debug for HistoricalFrame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The original bytes bypass the command's text redaction.
+        f.debug_struct("HistoricalFrame")
+            .field("revision", &self.revision)
+            .field("frame", &self.frame)
+            .finish_non_exhaustive()
+    }
 }
 impl HistoricalFrame {
     /// Decode a complete length-prefixed frame, retaining its original bytes.
@@ -344,6 +613,14 @@ impl HistoricalFrame {
     }
 }
 
+fn capture_order_limit(revision: u16) -> usize {
+    if revision >= 4 {
+        MAX_EDITOR_CAPTURE_PAGES
+    } else {
+        MAX_LEGACY_CAPTURE_PAGES
+    }
+}
+
 fn validate_order(order: &[Uuid]) -> Result<()> {
     if order.is_empty()
         || order.len() > MAX_PAGES
@@ -363,11 +640,14 @@ impl Frame {
         if revision < 4
             && matches!(
                 &self.message,
-                Message::Request(Command::CaptureVisual)
-                    | Message::Response {
-                        reply: Reply::VisualCaptured(_),
-                        ..
-                    }
+                Message::Request(
+                    Command::CaptureVisual
+                        | Command::InspectPreviousInk { .. }
+                        | Command::ShowPending(_)
+                ) | Message::Response {
+                    reply: Reply::VisualCaptured(_) | Reply::PreviousInk(_) | Reply::PendingShown,
+                    ..
+                }
             )
         {
             return Err(ProtocolError::UnsupportedVersion);
@@ -392,6 +672,30 @@ impl Frame {
                         reply: Reply::TargetObserved(_) | Reply::SelectionReconciled { .. },
                         ..
                     }
+            )
+        {
+            return Err(ProtocolError::UnsupportedVersion);
+        }
+        if revision < 4
+            && matches!(
+                &self.message,
+                Message::Request(
+                    Command::WaitForDraft(_)
+                        | Command::WaitForDraftWithProgress(_)
+                        | Command::WaitForDraftWithHint(_)
+                        | Command::WaitForDraftOrReplacement { .. }
+                        | Command::AcknowledgeDraft { .. }
+                        | Command::InsertText(_)
+                        | Command::RemoveText(_)
+                ) | Message::Response {
+                    reply: Reply::DraftSubmitted { .. }
+                        | Reply::ReplacementSubmitted { .. }
+                        | Reply::DraftPreserved
+                        | Reply::DraftCleared
+                        | Reply::TextInserted
+                        | Reply::TextRemoved,
+                    ..
+                }
             )
         {
             return Err(ProtocolError::UnsupportedVersion);
@@ -449,8 +753,29 @@ impl Frame {
                     }
                     Command::Observe => w.u8(0),
                     Command::CaptureVisual => w.u8(6),
+                    Command::ShowPending(page) => {
+                        if page.document.as_bytes() == &[0; 16] || page.page.as_bytes() == &[0; 16]
+                        {
+                            return Err(ProtocolError::InvalidIdentity);
+                        }
+                        w.u8(16);
+                        w.page(*page);
+                    }
+                    Command::InspectPreviousInk {
+                        selected,
+                        previous,
+                        region,
+                    } => {
+                        if selected.page == *previous {
+                            return Err(ProtocolError::InvalidIdentity);
+                        }
+                        w.u8(15);
+                        w.page(*selected);
+                        w.uuid(*previous);
+                        w.ink_rect(*region)?;
+                    }
                     Command::CaptureSource(expected) => {
-                        if expected.order.len() > 17 {
+                        if expected.order.len() > capture_order_limit(revision) {
                             return Err(ProtocolError::InvalidOrder);
                         }
                         w.u8(5);
@@ -480,6 +805,49 @@ impl Frame {
                         });
                         w.facts(&value.expected);
                         w.uuid(value.target);
+                    }
+                    Command::InsertText(span) | Command::RemoveText(span) => {
+                        span.validate()?;
+                        w.u8(if matches!(command, Command::RemoveText(_)) {
+                            13
+                        } else {
+                            12
+                        });
+                        w.page(span.page);
+                        w.text(&span.before);
+                        w.text(&span.after);
+                        w.text(&span.text);
+                    }
+                    Command::WaitForDraft(binding)
+                    | Command::WaitForDraftWithProgress(binding)
+                    | Command::WaitForDraftWithHint(binding)
+                    | Command::WaitForDraftOrReplacement { binding, .. } => {
+                        binding.validate()?;
+                        let replacement = match command {
+                            Command::WaitForDraftOrReplacement { span, .. } => Some(span),
+                            _ => None,
+                        };
+                        w.u8(match command {
+                            Command::WaitForDraftWithProgress(_) => 17,
+                            Command::WaitForDraftWithHint(_) => 18,
+                            Command::WaitForDraftOrReplacement { .. } => 14,
+                            _ => 10,
+                        });
+                        w.page(binding.page);
+                        w.u32(binding.key_combination);
+                        w.text(&binding.commit);
+                        w.text(&binding.before);
+                        w.text(&binding.after);
+                        if let Some(span) = replacement {
+                            binding.replaced_text(span)?;
+                            w.u16(span.start);
+                            w.u16(span.end);
+                        }
+                    }
+                    Command::AcknowledgeDraft { draft, retained } => {
+                        w.u8(11);
+                        w.uuid(draft.0);
+                        w.u8(u8::from(*retained));
                     }
                 }
             }
@@ -516,6 +884,9 @@ impl Frame {
                         w.facts(facts);
                     }
                     Reply::Captured(capture) => {
+                        if capture.before().order().len() > capture_order_limit(revision) {
+                            return Err(ProtocolError::InvalidOrder);
+                        }
                         w.u8(7);
                         w.facts(capture.before());
                         w.facts(capture.after());
@@ -579,6 +950,41 @@ impl Frame {
                         w.u8(6);
                         w.facts(current);
                         w.u8(u8::from(*target_present));
+                    }
+                    Reply::DraftSubmitted {
+                        draft,
+                        revision,
+                        text,
+                    }
+                    | Reply::ReplacementSubmitted {
+                        submission: draft,
+                        revision,
+                        text,
+                    } => {
+                        validate_submitted_draft(*revision, text)?;
+                        w.u8(if matches!(reply, Reply::DraftSubmitted { .. }) {
+                            12
+                        } else {
+                            17
+                        });
+                        w.uuid(draft.0);
+                        w.u32(*revision);
+                        w.text(text);
+                    }
+                    Reply::DraftPreserved => w.u8(13),
+                    Reply::DraftCleared => w.u8(14),
+                    Reply::TextInserted => w.u8(15),
+                    Reply::TextRemoved => w.u8(16),
+                    Reply::PendingShown => w.u8(19),
+                    Reply::PreviousInk(rects) => {
+                        if rects.len() > MAX_INK_RECTS {
+                            return Err(ProtocolError::TooLarge);
+                        }
+                        w.u8(18);
+                        w.u16(rects.len() as u16);
+                        for rect in rects {
+                            w.ink_rect(*rect)?;
+                        }
                     }
                 }
             }
@@ -647,11 +1053,66 @@ impl Frame {
                 9 if revision >= 4 => Command::ReopenFixture(r.facts()?),
                 #[cfg(feature = "development-native-close")]
                 8 if revision >= 4 => Command::ObserveClosed,
+                kind @ (10 | 14 | 17 | 18) if revision >= 4 => {
+                    let binding = DraftBinding {
+                        page: r.page()?,
+                        key_combination: r.u32()?,
+                        commit: r.text(32)?,
+                        before: r.text(60_000)?,
+                        after: r.text(60_000)?,
+                    };
+                    binding.validate()?;
+                    match kind {
+                        14 => {
+                            let span = r.u16()?..r.u16()?;
+                            binding.replaced_text(&span)?;
+                            Command::WaitForDraftOrReplacement { binding, span }
+                        }
+                        17 => Command::WaitForDraftWithProgress(binding),
+                        18 => Command::WaitForDraftWithHint(binding),
+                        _ => Command::WaitForDraft(binding),
+                    }
+                }
+                11 if revision >= 4 => Command::AcknowledgeDraft {
+                    draft: OperationId(r.uuid()?),
+                    retained: match r.u8()? {
+                        0 => false,
+                        1 => true,
+                        _ => return Err(ProtocolError::Malformed),
+                    },
+                },
+                kind @ (12 | 13) if revision >= 4 => {
+                    let span = TextSpan {
+                        page: r.page()?,
+                        before: r.text(60_000)?,
+                        after: r.text(60_000)?,
+                        text: r.text(16_384)?,
+                    };
+                    span.validate()?;
+                    if kind == 12 {
+                        Command::InsertText(span)
+                    } else {
+                        Command::RemoveText(span)
+                    }
+                }
                 0 => Command::Observe,
                 6 if revision >= 4 => Command::CaptureVisual,
+                16 if revision >= 4 => Command::ShowPending(r.page()?),
+                15 if revision >= 4 => {
+                    let selected = r.page()?;
+                    let previous = r.uuid()?;
+                    if selected.page == previous {
+                        return Err(ProtocolError::InvalidIdentity);
+                    }
+                    Command::InspectPreviousInk {
+                        selected,
+                        previous,
+                        region: r.ink_rect()?,
+                    }
+                }
                 5 if revision >= 3 => {
                     let expected = r.facts()?;
-                    if expected.order.len() > 17 {
+                    if expected.order.len() > capture_order_limit(revision) {
                         return Err(ProtocolError::InvalidOrder);
                     }
                     Command::CaptureSource(expected)
@@ -694,6 +1155,37 @@ impl Frame {
                     11 if revision >= 4 => Reply::FixtureReopenDispatched,
                     #[cfg(feature = "development-native-close")]
                     10 if revision >= 4 => Reply::ClosedObserved,
+                    kind @ (12 | 17) if revision >= 4 => {
+                        let draft = OperationId(r.uuid()?);
+                        let revision = r.u32()?;
+                        let text = r.text(4096)?;
+                        validate_submitted_draft(revision, &text)?;
+                        if kind == 17 {
+                            Reply::ReplacementSubmitted {
+                                submission: draft,
+                                revision,
+                                text,
+                            }
+                        } else {
+                            Reply::DraftSubmitted {
+                                draft,
+                                revision,
+                                text,
+                            }
+                        }
+                    }
+                    13 if revision >= 4 => Reply::DraftPreserved,
+                    14 if revision >= 4 => Reply::DraftCleared,
+                    15 if revision >= 4 => Reply::TextInserted,
+                    16 if revision >= 4 => Reply::TextRemoved,
+                    19 if revision >= 4 => Reply::PendingShown,
+                    18 if revision >= 4 => {
+                        let count = usize::from(r.u16()?);
+                        if count > MAX_INK_RECTS {
+                            return Err(ProtocolError::TooLarge);
+                        }
+                        Reply::PreviousInk((0..count).map(|_| r.ink_rect()).collect::<Result<_>>()?)
+                    }
                     0 => Reply::Observed(r.facts()?),
                     8 if revision >= 4 => {
                         let dimensions = [r.u32()?, r.u32()?];
@@ -716,6 +1208,11 @@ impl Frame {
                     7 if revision >= 3 => {
                         let before = r.facts()?;
                         let after = r.facts()?;
+                        if before.order().len() > capture_order_limit(revision)
+                            || after.order().len() > capture_order_limit(revision)
+                        {
+                            return Err(ProtocolError::InvalidOrder);
+                        }
                         let dimensions = [r.u32()?, r.u32()?];
                         let dpr = f64::from_bits(r.u64()?);
                         if r.u8()? != 1 {
@@ -833,11 +1330,23 @@ impl Writer {
         self.uuid(v.document);
         self.uuid(v.page);
     }
+    fn ink_rect(&mut self, rect: InkRect) -> Result<()> {
+        rect.validate()?;
+        self.u16(rect.x);
+        self.u16(rect.y);
+        self.u16(rect.width);
+        self.u16(rect.height);
+        Ok(())
+    }
     fn order(&mut self, v: &[Uuid]) {
         self.u16(v.len() as u16);
         for id in v {
             self.uuid(*id);
         }
+    }
+    fn text(&mut self, value: &str) {
+        self.u16(value.len() as u16);
+        self.0.extend(value.as_bytes());
     }
     fn facts(&mut self, v: &ReaderFacts) {
         self.page(v.page);
@@ -879,6 +1388,16 @@ impl Reader<'_> {
             page: self.uuid()?,
         })
     }
+    fn ink_rect(&mut self) -> Result<InkRect> {
+        let rect = InkRect {
+            x: self.u16()?,
+            y: self.u16()?,
+            width: self.u16()?,
+            height: self.u16()?,
+        };
+        rect.validate()?;
+        Ok(rect)
+    }
     fn order(&mut self) -> Result<Vec<Uuid>> {
         let count = usize::from(self.u16()?);
         if count == 0 || count > MAX_PAGES || count > self.0.len() / 16 {
@@ -887,6 +1406,19 @@ impl Reader<'_> {
         let order: Vec<_> = (0..count).map(|_| self.uuid()).collect::<Result<_>>()?;
         validate_order(&order)?;
         Ok(order)
+    }
+    fn text(&mut self, max_bytes: usize) -> Result<String> {
+        let len = usize::from(self.u16()?);
+        if len > max_bytes {
+            return Err(ProtocolError::TooLarge);
+        }
+        let (bytes, remaining) = self
+            .0
+            .split_at_checked(len)
+            .ok_or(ProtocolError::Malformed)?;
+        let text = std::str::from_utf8(bytes).map_err(|_| ProtocolError::Malformed)?;
+        self.0 = remaining;
+        Ok(text.to_owned())
     }
     fn facts(&mut self) -> Result<ReaderFacts> {
         ReaderFacts::new(self.page()?, self.order()?)
@@ -967,6 +1499,7 @@ pub struct Session {
     closed: bool,
     sequence: u64,
     pending: Option<(Frame, [u8; 32])>,
+    offered_draft: Option<OperationId>,
     terminal_loss: LostRequest,
 }
 impl Session {
@@ -982,6 +1515,7 @@ impl Session {
             closed: false,
             sequence: 0,
             pending: None,
+            offered_draft: None,
             terminal_loss: LostRequest::NoPendingMutation,
         })
     }
@@ -1030,6 +1564,12 @@ impl Session {
             result => result?,
         };
         let digest = frame.fingerprint()?;
+        if matches!(
+            &frame.message,
+            Message::Request(Command::AcknowledgeDraft { .. })
+        ) {
+            self.offered_draft = None;
+        }
         self.sequence = frame.sequence;
         self.pending = Some((frame.clone(), digest));
         Ok(frame)
@@ -1043,6 +1583,22 @@ impl Session {
         if self.pending.is_some() {
             return Err(ProtocolError::Busy);
         }
+        match &command {
+            Command::WaitForDraft(_)
+            | Command::WaitForDraftWithProgress(_)
+            | Command::WaitForDraftWithHint(_)
+            | Command::WaitForDraftOrReplacement { .. }
+            | Command::InsertText(_)
+            | Command::RemoveText(_)
+                if self.offered_draft.is_some() =>
+            {
+                return Err(ProtocolError::Busy);
+            }
+            Command::AcknowledgeDraft { draft, .. } if self.offered_draft != Some(*draft) => {
+                return Err(ProtocolError::WrongResponse);
+            }
+            _ => {}
+        }
         let Some(sequence) = self.sequence.checked_add(1) else {
             return Err(ProtocolError::SequenceExhausted);
         };
@@ -1055,8 +1611,26 @@ impl Session {
         frame.encode()?;
         Ok(frame)
     }
+    #[cfg(target_os = "linux")]
+    fn waiting_for_draft(&self) -> bool {
+        self.pending.as_ref().is_some_and(|(frame, _)| {
+            matches!(
+                &frame.message,
+                Message::Request(
+                    Command::WaitForDraft(_)
+                        | Command::WaitForDraftWithProgress(_)
+                        | Command::WaitForDraftWithHint(_)
+                        | Command::WaitForDraftOrReplacement { .. }
+                )
+            )
+        })
+    }
     /// A mismatch retains pending ambiguity; it cannot consume the operation.
     pub fn complete(&mut self, frame: &Frame) -> Result<Reply> {
+        self.accept_response(frame).cloned()
+    }
+
+    fn accept_response<'a>(&mut self, frame: &'a Frame) -> Result<&'a Reply> {
         if self.closed || !self.ready {
             return Err(ProtocolError::Closed);
         }
@@ -1091,6 +1665,13 @@ impl Session {
             (Command::ObserveClosed, Reply::ClosedObserved) => true,
             (Command::Observe, Reply::Observed(_)) => true,
             (Command::CaptureVisual, Reply::VisualCaptured(_)) => true,
+            (Command::ShowPending(_), Reply::PendingShown) => true,
+            (Command::InspectPreviousInk { region, .. }, Reply::PreviousInk(rects)) => {
+                rects.len() <= MAX_INK_RECTS
+                    && rects
+                        .iter()
+                        .all(|rect| rect.validate().is_ok() && rect.intersects(*region))
+            }
             (Command::CaptureSource(expected), Reply::Captured(capture)) => {
                 capture.before() == expected && capture.after() == expected
             }
@@ -1101,12 +1682,13 @@ impl Session {
                     after_order,
                 },
             ) => {
-                *target
-                    == PageKey {
-                        document: value.source.page.document,
-                        page: value.target,
-                    }
-                    && *after_order == value.expected_after_order()
+                target.page == value.target
+                    && crate::navigation::inserted_successor(
+                        value.source.page(),
+                        value.source.order(),
+                        target.document,
+                        after_order,
+                    ) == Some(*target)
             }
             (
                 Command::Reconcile(value),
@@ -1133,6 +1715,37 @@ impl Session {
                 current.page.document == value.expected.page.document
                     && *target_present == current.order.contains(&value.target)
             }
+            (Command::InsertText(_), Reply::TextInserted)
+            | (Command::RemoveText(_), Reply::TextRemoved) => true,
+            (
+                Command::WaitForDraft(_)
+                | Command::WaitForDraftWithProgress(_)
+                | Command::WaitForDraftWithHint(_)
+                | Command::WaitForDraftOrReplacement { .. },
+                Reply::DraftSubmitted { revision, text, .. },
+            ) => {
+                validate_submitted_draft(*revision, text)?;
+                true
+            }
+            (
+                Command::WaitForDraftOrReplacement { binding, span },
+                Reply::ReplacementSubmitted { revision, text, .. },
+            ) => {
+                validate_submitted_draft(*revision, text)?;
+                binding.replaced_text(span)? != text
+            }
+            (Command::AcknowledgeDraft { .. }, Reply::DraftPreserved)
+            | (Command::AcknowledgeDraft { retained: true, .. }, Reply::DraftCleared) => true,
+            (
+                Command::WaitForDraft(_)
+                | Command::WaitForDraftWithProgress(_)
+                | Command::WaitForDraftWithHint(_)
+                | Command::WaitForDraftOrReplacement { .. }
+                | Command::AcknowledgeDraft {
+                    retained: false, ..
+                },
+                Reply::Indeterminate,
+            ) => false,
             (_, Reply::Rejected(_) | Reply::Indeterminate) => true,
             _ => false,
         };
@@ -1140,12 +1753,14 @@ impl Session {
             return Err(ProtocolError::WrongResponse);
         }
         if command.is_effectful() && *reply == Reply::Indeterminate {
-            let reply = reply.clone();
             self.close();
             return Ok(reply);
         }
+        if let Reply::DraftSubmitted { draft, .. } = reply {
+            self.offered_draft = Some(*draft);
+        }
         self.pending = None;
-        Ok(reply.clone())
+        Ok(reply)
     }
     /// Local logical retirement. This does not cancel a native worker or reclaim
     /// its owners. Close the transport; late replies cannot restore this session.
@@ -1154,6 +1769,7 @@ impl Session {
             return self.terminal_loss.clone();
         }
         self.closed = true;
+        self.offered_draft = None;
         self.terminal_loss = match self.pending.take() {
             Some((
                 Frame {

@@ -64,7 +64,7 @@ qualify its own model/runtime/orientation profile and issue at most one supporte
 gesture for a freshly verified adjacent target. Unknown profiles SHALL remain
 unsupported without an RM2 fallback or blind retry.
 
-#### Scenario: Shipped SDK has no RM1 gesture implementation
+#### Scenario: Requested RM1 model and orientation pair is unimplemented
 - **WHEN** the shared SDK is available but its planner reports the RM1 model/orientation pair unimplemented
 - **THEN** the adapter remains unsupported without substituting RM2 geometry or waiting for another generic SDK API.
 
@@ -198,3 +198,36 @@ names in a distinct no-provider domain and SHALL refuse every nonzero live slot.
 - **WHEN** a PLT file initializer exists or current slots are zero
 - **THEN** the file initializer is not live zero evidence, and current zero is
   not retroactive constructor-safety proof or native qualification
+
+### Requirement: Passive RM1 framebuffer capture for physical qualification
+
+A supervised display read SHALL use the RM1 framebuffer read-only. It SHALL
+require valid and matching layouts before and after acquisition, complete
+visible rows, and framebuffer pixel order. Captured pixels SHALL NOT establish
+page identity, display settlement, source authority or supported capabilities.
+
+#### Scenario: Padded and offset visible frame
+- **WHEN** the RM1 reports the observed visible RGB565 geometry in a larger allocation
+- **THEN** the capture uses only the visible rectangle, skipping row padding and rows outside the rectangle.
+
+#### Scenario: Changed or incomplete framebuffer
+- **WHEN** the framebuffer layout changes across the read, its storage does not hold the reported visible rectangle, or any visible row is incomplete
+- **THEN** the helper refuses without writing an image to stdout.
+
+### Requirement: SDK selects the RM1 side button for logical page input
+
+The shared navigation input planner SHALL select the right page button for
+logical Next and the left page button for Previous on an explicitly identified
+portrait RM1. Device admission and completion SHALL remain separate from
+input planning. Other model and orientation pairs SHALL retain their
+existing outcomes.
+
+#### Scenario: A supervised RM1 PDF transition
+
+- **WHEN** the verified firmware, GPIO key device, foreground fixture and current source frame match a reviewed two-page trial and the requested neighbor exists
+- **THEN** the trial may send one paired press and release for the planned side button and check fresh source and destination pixels separately.
+
+#### Scenario: Source selection or dispatch is uncertain
+
+- **WHEN** the fixture or current frame differs, buttons are already pressed, the endpoint differs, or a write or resulting destination cannot be confirmed
+- **THEN** the trial stops without another press or a navigation completion receipt.

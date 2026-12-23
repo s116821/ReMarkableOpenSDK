@@ -59,7 +59,52 @@ signals:
     void pageIdChanged();
     void workingChanged();
 };
+#ifdef READER_SELECTED_VIEW_WITH_CREATION_WITNESS
+class HostedInkControllerFixture final : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString pageId READ pageId NOTIFY pageIdChanged)
+    Q_PROPERTY(QRectF defaultPortraitBounds READ defaultPortraitBounds CONSTANT)
+public:
+    std::function<QList<QRect>(QRect)> query;
+
+    QString pageId() const { return page; }
+    QRectF defaultPortraitBounds() const { return {-702, 0, 1404, 1872}; }
+    void setPageId(const QString &id) {
+        if (page == id) return;
+        page = id;
+        emit pageIdChanged();
+    }
+    Q_INVOKABLE QList<QRect> getLineBoundingRectsToBeSelected(QRect region) const {
+        return query(region);
+    }
+signals:
+    void pageIdChanged();
+private:
+    QString page;
+};
+#endif
 namespace xofm { namespace libs { namespace library {
+#ifdef READER_SELECTED_VIEW_WITH_CREATION_WITNESS
+// The installed editor keeps its store and its entry-wrapper API separate.
+namespace qml {
+class LibraryFacade : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool isReady READ isReady NOTIFY readyChanged)
+public:
+    QPointer<QmlEntryWrapper> result;
+    bool ready = true;
+    bool isReady() const { return ready; }
+    Q_INVOKABLE QmlEntryWrapper *entryForId(const entry::Id &) { return result; }
+signals:
+    void readyChanged(bool);
+};
+}
+class Library : public QObject {
+    Q_OBJECT
+public:
+    qml::LibraryFacade facade;
+};
+#else
 class Library : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool isReady READ isReady WRITE setReady NOTIFY readyChanged)
@@ -98,13 +143,24 @@ public:
 signals:
     void libraryChanged();
 };
+#endif
 } } }
 using xofm::libs::library::Library;
+#ifndef READER_SELECTED_VIEW_WITH_CREATION_WITNESS
 using xofm::libs::library::AmbiguousLibrary;
+#endif
 using xofm::libs::library::DocumentController;
 static int creationPreparations = 0;
 static std::function<void()> preparationHook;
 static void registerCreationFixture() {
+#ifdef READER_SELECTED_VIEW_WITH_CREATION_WITNESS
+    qmlRegisterSingletonType<QObject>("xofm.libs.library", 1, 0, "Library",
+        [](QQmlEngine *engine, QJSEngine *) -> QObject * {
+            auto *facade = engine->rootContext()->contextProperty("externalFacade").value<QObject *>();
+            if (facade) QQmlEngine::setObjectOwnership(facade, QQmlEngine::CppOwnership);
+            return facade;
+        });
+#endif
     qmlRegisterSingletonType<QObject>("xofm.libs.library", 1, 0, "DocumentController",
         [](QQmlEngine *engine, QJSEngine *) -> QObject * {
             ++creationPreparations;
@@ -169,10 +225,12 @@ signals:
 static void require(bool ok, const char *message) {
     if (!ok) { QTextStream(stderr) << "FAIL " << message << '\n'; std::exit(1); }
 }
+#ifndef READER_SELECTED_VIEW_WITH_CREATION_WITNESS
 static void refused(const reader_selected::Observation &r, const char *message) {
     require(!r.observed && !r.refusal.isEmpty() && r.documentId.isEmpty() && r.pageId.isEmpty() &&
             !r.mapCoherent && !r.ready && !r.creationJoinObserved && !r.nativeAuthority && !r.renderAuthority && !r.durableAuthority, message);
 }
+#endif
 static void write(const QString &path, const QByteArray &data) {
     QFile f(path); require(f.open(QIODevice::WriteOnly), "fixture file open");
     require(f.write(data) == data.size(), "fixture file write");
@@ -228,9 +286,10 @@ FocusScope {
 }
 )QML";
 
-struct Fixture {
+template<class Document = DocumentFixture>
+struct SelectedViewFixture {
     QTemporaryDir dir;
-    DocumentFixture document;
+    Document document;
     ControllerFixture controller;
     TilesFixture tiles;
     QQmlEngine engine;
@@ -238,7 +297,7 @@ struct Fixture {
     std::unique_ptr<QObject> object;
     QQuickItem *reader = nullptr, *device = nullptr, *container = nullptr;
     SceneView *current = nullptr;
-    explicit Fixture(bool badContext = false, bool composite = false, QByteArray extraReaderMembers = {}) {
+    explicit SelectedViewFixture(bool badContext = false, bool composite = false, QByteArray extraReaderMembers = {}) {
         require(dir.isValid(), "temporary directory");
         write(dir.filePath("DeviceFixture.qml"), deviceQml);
         QByteArray source = readerQml;
@@ -274,16 +333,29 @@ Item {
         require(document.parent() == nullptr && controller.parent() == nullptr, "external object ownership");
     }
     reader_selected::Observation sample() { return reader_selected::observe(&window); }
-    ~Fixture() { object.reset(); }
+    ~SelectedViewFixture() { object.reset(); }
 };
 
-int main(int argc, char **argv) {
-    QGuiApplication app(argc, argv);
+static void registerSelectedViewFixture() {
+    // The pinned host image omits optional QML module files. This original
+    // QObject registration supplies only the owned fixed helper's QtObject.
+    qmlRegisterType<QObject>("QtQml", 2, 0, "QtObject");
+    qmlRegisterModule("QtQml.WorkerScript", 2, 0);
+    qmlRegisterModule("QtQml.Models", 2, 0);
+    qmlRegisterModule("QtQml.WorkerScript", QT_VERSION_MAJOR, QT_VERSION_MINOR);
+    qmlRegisterModule("QtQml.Models", QT_VERSION_MAJOR, QT_VERSION_MINOR);
     qmlRegisterType<QObject>("OwnedProbe", 1, 0, "QtObject");
     qmlRegisterType<QQuickItem>("OwnedProbe", 1, 0, "Item");
     qmlRegisterType<FocusFixture>("OwnedProbe", 1, 0, "FocusScope");
     qmlRegisterType<SceneView>("OwnedProbe", 1, 0, "SceneFixture");
     registerCreationFixture();
+}
+
+#ifndef READER_SELECTED_VIEW_WITH_CREATION_WITNESS
+using Fixture = SelectedViewFixture<>;
+int main(int argc, char **argv) {
+    QGuiApplication app(argc, argv);
+    registerSelectedViewFixture();
     for (const QByteArray &mode : {QByteArray("valid"), QByteArray("cancel-before"), QByteArray("cancel-during"),
                                 QByteArray("reentry"), QByteArray("deadline")}) {
         Fixture f;
@@ -708,4 +780,5 @@ int main(int argc, char **argv) {
     QTextStream(stdout) << "PASS selected view owned Qt: typed creation-Library same-wrapper join, same-ID distinct-wrapper refusal, absent/unready/ambiguous lookup, ownership, lookup ABA/destruction/reentry/cancellation; separate lexical contexts, external ownership, native type/nonfirst selection, bounded eligible visual discovery/effective hidden-disabled pruning/reveal-enable ABA/nonvisual exclusion/ambiguity/distinct caps, discovery name/visual ABA and separate guards, returned QObject post-read lifetime, map/UUID/refusals, error/loading/tiles/work, value/pointer/map/visual/focus/visibility ABA, destruction, sampler/event reentry, cancellation/deadline/thread/window/context; native_authority=false render_authority=false durable_authority=false\n";
     return 0;
 }
+#endif
 #include "reader_selected_view_fixture.moc"

@@ -21,6 +21,7 @@
 #include <cstdio>
 #endif
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -168,15 +169,51 @@ public:
     // releasing this plain lease says nothing about physical native completion.
     bool finish(const Lease &lease,Frame result) {
         if(!gui()||!pending_||lease.get()!=pending_.get()||!lease->active()||!peerCurrent())return false;
+        return respond(lease, std::move(result), lease->deadline());
+    }
+
+    // Waiting for a person is not a native operation. Retire the admission
+    // deadline and retain only the request correlation on this one peer.
+    bool waitForDraft(const Lease &lease) {
+        if (!admits(lease) || waiting_) return false;
+        const auto kind = lease->request().kind;
+        if (kind != 10 && kind != 14 && kind != 17 && kind != 18) return false;
+        timer_.stop();
+        pending_->active_.store(false, std::memory_order_release);
+        waiting_ = std::move(pending_);
+        return true;
+    }
+    bool waitingFor(const Lease &lease) const {
+        return gui() && waiting_ && waiting_ == lease && liveSocket();
+    }
+    bool submitDraft(const Lease &lease, Frame reply) {
+        if (!waitingFor(lease)) return false;
+        const bool replacement = lease->request().kind == 14 && reply.kind == 17;
+        if (!replacement && reply.kind != 12 && reply.kind != 3) return false;
+        waiting_.reset();
+        return respond(lease, std::move(reply), std::chrono::steady_clock::now() +
+            std::chrono::milliseconds(config_.operationBudgetMs));
+    }
+    bool sameConnection(const Lease &lease) const {
+        return gui() && ready_ && lease && client_ == lease->request().client &&
+            server_ == lease->request().server && liveSocket();
+    }
+    QObject *connectionOwner(const Lease &lease) const {
+        return admits(lease) || waitingFor(lease) ? peer_.data() : nullptr;
+    }
+
+private:
+    Lease waiting_;
+    bool respond(const Lease &lease, Frame result, std::chrono::steady_clock::time_point deadline) {
         result.runtime=config_.runtime;result.client=client_;result.server=server_;
         result.sequence=lease->request().sequence;result.operation=lease->request().operation;
         result.message=3;result.requestDigest=lease->digest();
         const auto bytes=encode(result);
         // Encoding/validation can consume the remaining budget while the Qt
         // timer is unable to run on this stack.
-        if(bytes.isEmpty()||!lease->active()){retireConnection("finish-invalid-or-expired");return false;}
-        outputDeadline_=lease->deadline();
-        pending_->active_.store(false,std::memory_order_release);pending_.reset();
+        if(bytes.isEmpty()||std::chrono::steady_clock::now()>=deadline){retireConnection("finish-invalid-or-expired");return false;}
+        outputDeadline_=deadline;
+        if (pending_) { pending_->active_.store(false,std::memory_order_release);pending_.reset(); }
         if(!send(bytes)){retireConnection("finish-send-refused");return false;}
         if(!refreshOutput())return false;
         return true;
@@ -235,7 +272,7 @@ private:
         trace(reason,code);
         timer_.stop();if(pending_)pending_->active_.store(false,std::memory_order_release);pending_.reset();
         outputDeadline_.reset();
-        ready_=false;decoder_.close();client_.clear();server_.clear();
+        waiting_.reset();ready_=false;decoder_.close();client_.clear();server_.clear();
         auto *socket=peer_.data();peer_=nullptr;
         if(socket){socket->abort();socket->deleteLater();}
     }
@@ -327,7 +364,7 @@ private:
             if(!send(encode(reply))){retireConnection("ready-send-refused");return;}
             ready_=true;trace("ready");timer_.start(30000);return;
         }
-        if(frame.message!=2||frame.client!=client_||frame.server!=server_||pending_||outputDeadline_||sequence_==std::numeric_limits<quint64>::max()||
+        if(frame.message!=2||frame.client!=client_||frame.server!=server_||pending_||waiting_||outputDeadline_||sequence_==std::numeric_limits<quint64>::max()||
            frame.sequence!=sequence_+1){retireConnection("request-scope-or-sequence");return;}
         sequence_=frame.sequence;pending_=std::shared_ptr<RequestLease>(new RequestLease(frame,config_.operationBudgetMs));
         if(!pending_->active()){retireConnection("request-expired");return;}
@@ -337,6 +374,19 @@ private:
         // No endpoint access after invoking a possibly reentrant internal backend.
         const QPointer<Endpoint> self(this);const QPointer<QLocalSocket> original(peer_);const auto generation=connectionGeneration_;
         try {submit(lease);} catch(...) {if(self&&original&&self->peer_==original&&self->connectionGeneration_==generation)self->retireConnection("backend-exception");}
+    }
+public:
+    // Check the origin of an incoming lease before an editor acts on it.
+    bool admits(const Lease &lease) const {
+        return gui() && pending_ && lease.get()==pending_.get() && lease->active() && liveSocket() && lease->active();
+    }
+private:
+    bool liveSocket() const {
+        if (!peerCurrent()) return false;
+        // A synchronous editor callback can outlast the client before Qt gets
+        // a chance to deliver disconnected(). Never consume another frame.
+        pollfd peer{int(peer_->socketDescriptor()), POLLRDHUP, 0};
+        return ::poll(&peer, 1, 0) == 0;
     }
 };
 }

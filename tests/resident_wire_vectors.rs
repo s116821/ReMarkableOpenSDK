@@ -173,6 +173,101 @@ fn export_vectors() -> Result<(), Box<dyn std::error::Error>> {
         },
         ..visual_request
     });
+    let draft = OperationId(id(36));
+    let binding = DraftBinding {
+        page: PageKey {
+            document: id(10),
+            page: id(2),
+        },
+        key_combination: 0x05000004,
+        commit: "\n".into(),
+        before: "Title\n\n".into(),
+        after: "Q: 24 / 6\nA: 4".into(),
+    };
+    let submitted = Reply::DraftSubmitted {
+        draft,
+        revision: 7,
+        text: "\u{feff}double 🙂\n".into(),
+    };
+    let span = TextSpan {
+        page: PageKey {
+            document: id(10),
+            page: id(2),
+        },
+        before: "Title\n\n".into(),
+        after: "Existing exchange".into(),
+        text: "✓".into(),
+    };
+    for (command, reply) in [
+        (Command::WaitForDraft(binding.clone()), submitted.clone()),
+        (
+            Command::AcknowledgeDraft {
+                draft,
+                retained: true,
+            },
+            Reply::DraftCleared,
+        ),
+        (
+            Command::AcknowledgeDraft {
+                draft,
+                retained: false,
+            },
+            Reply::DraftPreserved,
+        ),
+        (Command::InsertText(span.clone()), Reply::TextInserted),
+        (Command::RemoveText(span), Reply::TextRemoved),
+        (
+            Command::WaitForDraftOrReplacement {
+                binding: DraftBinding {
+                    page: PageKey {
+                        document: id(10),
+                        page: id(2),
+                    },
+                    key_combination: 0x05000004,
+                    commit: "\n".into(),
+                    before: "Title\n\n".into(),
+                    after: format!("{}Q: café🙂\nA: 4", "é".repeat(128)),
+                },
+                // The prefix is 259 UTF-8 bytes. The replaced text is nine bytes.
+                span: 259..268,
+            },
+            Reply::ReplacementSubmitted {
+                submission: OperationId(id(37)),
+                revision: 8,
+                text: "caffè ☕".into(),
+            },
+        ),
+        (
+            Command::WaitForDraftWithProgress(binding.clone()),
+            submitted.clone(),
+        ),
+        (Command::WaitForDraftWithHint(binding), submitted),
+    ] {
+        let request = Frame {
+            scope: frames[1].scope.clone(),
+            sequence: frames.len() as u64,
+            operation: OperationId(id(100 + frames.len() as u32)),
+            message: Message::Request(command),
+        };
+        frames.push(request.clone());
+        frames.push(Frame {
+            message: Message::Response {
+                request_sha256: request.fingerprint().unwrap(),
+                reply,
+            },
+            ..request
+        });
+    }
+    let plain = frames[23].encode().unwrap();
+    assert_eq!(plain[207], 10);
+    // Both opt-ins accept the same binding, even when its key cannot show the hint.
+    for (index, kind) in [(35, 17), (37, 18)] {
+        let mut opted_in = frames[index].encode().unwrap();
+        assert_eq!(opted_in[207], kind);
+        assert_eq!(opted_in[208..], plain[208..]);
+        opted_in[8..10].copy_from_slice(&3u16.to_be_bytes());
+        assert!(HistoricalFrame::decode(&opted_in).is_err());
+    }
     for (index, frame) in frames.iter().enumerate() {
         let bytes = frame.encode().unwrap();
         assert_eq!(Frame::decode(&bytes[4..]).unwrap(), *frame);

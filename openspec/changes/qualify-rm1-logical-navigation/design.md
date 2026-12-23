@@ -2,11 +2,10 @@
 
 ## Shipped shared boundary
 
-The implementation reference is SDK v0.2.0, commit
-`a0c6480be6785480c2e0da76a3c06697a18efae4`. This supersedes the old
-fb68f56/f6b7dc8/b58a59b research snapshots as the integration reference, without
-promoting historical evidence into RM1 qualification. The tagged source retains
-this active change and all nine unfinished native tasks.
+The current integration reference is [SDK v0.22.0](https://github.com/s116821/ReMarkableOpenSDK/releases/tag/v0.22.0)
+at `9a35714643850ab2cfdc5991552ec5f5be304a6e`. The earlier v0.2.0 comparison
+remains historical. Both the shipped display and button checks and the
+research admission checks apply to this source. All nine native tasks remain open.
 
 Reuse persistent identities, LogicalDirection/NavigationRequest, resident
 protocol revision 4, authenticated retained-directory transport, one-use
@@ -25,12 +24,16 @@ completed integration's source/result records. Reuse these mechanisms and
 refusal/fixture patterns; no new generic runtime, discovery framework or mock
 native-facts producer is needed. These are RM2 records, not RM1 qualification.
 
-The [gesture planner][gesture] explicitly returns UnimplementedPair for
-Remarkable1, including portrait. The [installed Reader profile][rm2-profile]
-supplies no enabled generic native-selection path: its installed build leaves
-Select, ordinary-close and fixture-reopen routes disabled. Logical adjacent
-navigation needs an explicit RM1 mapping and its own evidence; SelectAdjacent
-framing alone is not dispatch authority.
+The [input planner][gesture] selects a side button for an explicitly
+identified portrait RM1. The touch-only planner still refuses this model.
+The [supervised PDF trial](../../../docs/rm1-framebuffer-capture.md#supervised-sdk-button-trial)
+observed both directions on firmware 3.29.1.0. This evidence is specific to
+the test document and cannot authorize ordinary Reader navigation.
+
+The shared dispatcher uses the release's order-observation reply helper.
+It keeps the legacy order limit and the independent admission gates for
+the two models. A queued RM1 callback must recheck the activation and
+admission pointers before using the endpoint configuration or backend.
 
 ## RM1 profile and evidence
 
@@ -264,10 +267,10 @@ values here are historical. Transfer scope/qualification ordering are design
 judgments, not new native results. Git tags remain release-version authority;
 the pinned tag here is an evidence reference, not a maintained source version.
 
-[resident-spec]: https://github.com/s116821/ReMarkableOpenSDK/blob/a0c6480be6785480c2e0da76a3c06697a18efae4/openspec/specs/resident-native-adapter/spec.md
-[components]: https://github.com/s116821/ReMarkableOpenSDK/blob/a0c6480be6785480c2e0da76a3c06697a18efae4/docs/native/resident-components.md
-[gesture]: https://github.com/s116821/ReMarkableOpenSDK/blob/a0c6480be6785480c2e0da76a3c06697a18efae4/src/navigation/gesture.rs
-[rm2-profile]: https://github.com/s116821/ReMarkableOpenSDK/blob/a0c6480be6785480c2e0da76a3c06697a18efae4/native/rm2_3_28_0_172/installed-reader-insert-v1.json
+[resident-spec]: https://github.com/s116821/ReMarkableOpenSDK/blob/9a35714643850ab2cfdc5991552ec5f5be304a6e/openspec/specs/resident-native-adapter/spec.md
+[components]: https://github.com/s116821/ReMarkableOpenSDK/blob/9a35714643850ab2cfdc5991552ec5f5be304a6e/docs/native/resident-components.md
+[gesture]: https://github.com/s116821/ReMarkableOpenSDK/blob/9a35714643850ab2cfdc5991552ec5f5be304a6e/src/navigation/gesture.rs
+[rm2-profile]: https://github.com/s116821/ReMarkableOpenSDK/blob/9a35714643850ab2cfdc5991552ec5f5be304a6e/native/rm2_3_28_0_172/installed-reader-insert-v1.json
 
 ## RM1 typed-binding admission: proposal for independent review
 
@@ -495,3 +498,20 @@ NOW admission remains required. Every actual live word must equal0; a nonzero
 provider or lazy stub refuses without calling it or falling back to dlsym.
 Current zero cannot establish safety of constructors that ran before admission.
 All nine native gates, actual startup/runtime proof, TLS and closure remain open.
+
+## Side-button qualification on installed firmware 3.29.1.0
+
+The manually observed stock PDF, its backed-up page order and the running
+`gpio-keys` inventory identify a button path that does not depend on unqualified
+touch axes. The SDK's shared input planner can represent that path explicitly.
+The Linux trial executor accepts only the two page keys from the planner and
+checks the same known character device, name, capabilities and idle keys before
+one press/sync/release/sync write. A release-only recovery after a possibly
+partial write still leaves the outcome uncertain.
+
+The supervisor binds the test to the backed-up PDF, its unchanged page table,
+the previously identified visible source and a fresh read of the published
+framebuffer helper. It checks the expected visual neighbor with fresh capture.
+This is a supervised stock-app trial; the versioned native Reader admission,
+ordinary `Platform::navigate`, active-page identity and panel settlement remain
+separate gates. The original 3.28.0.172 target needs its own device evidence.

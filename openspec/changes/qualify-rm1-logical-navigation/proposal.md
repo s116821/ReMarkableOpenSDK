@@ -6,8 +6,8 @@ Preserve the unfinished follow-up from
 `qualify-rm1-navigation-input` as an active SDK change. Metadata delivery gives
 kernel axis observations, not a supported gesture or live navigation authority.
 
-Use the shipped SDK v0.2.0 contract at
-`a0c6480be6785480c2e0da76a3c06697a18efae4`, including logical Next/Previous
+Use the shipped SDK v0.22.0 contract at
+`9a35714643850ab2cfdc5991552ec5f5be304a6e`, including logical Next/Previous
 semantics and resident identity/transport/capture boundaries. The shared
 implementation is available; waiting for the earlier research candidate is no
 longer a dependency. Do not implement a competing API or copy RM2 qualification,

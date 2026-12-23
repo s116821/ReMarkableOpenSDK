@@ -18,6 +18,9 @@ mutations must be durably recorded before that callback returns success.
 This is an integration boundary under implementation; native qualification is open.
 Enabling it does not activate xochitl or change `UnqualifiedPlatform` capabilities.
 
+Use the [RM2 firmware upgrade guide](docs/native/resident-components.md#qualify-the-next-firmware-update)
+to check a new build against the measured 3.28 and 3.29 results.
+
 Native facts have no fabricated content revision or input epoch and cannot become
 operational `PageObservation` guards. Insertion observations do not prove durable
 commit, current target selection or writing authority. Persist the original
@@ -27,8 +30,8 @@ Consumer/server integration must enforce durable deduplication across connection
 client sequence correlation alone does not implement that pending obligation.
 
 Run `cargo test --locked --features native-adapter --test resident_protocol`.
-The [active integration design](openspec/changes/integrate-resident-native-adapter/design.md)
-tracks the endpoint, native lifetime, consumer and device acceptance still needed.
+The [original integration design](openspec/changes/archive/2026-11-05-integrate-resident-native-adapter/design.md)
+describes the endpoint, native lifetime, consumer and device acceptance criteria.
 
 Run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. Existing RM1 baseline/input tools retain their separate qualifications.
 
@@ -59,6 +62,18 @@ assert_eq!(plan.movements().last(), Some(&(100, 512)));
 ```
 
 Reader retains model/orientation admission, input conversion, dispatch, release and observed completion. See THIRD_PARTY_NOTICES.md for adapted Buddy source provenance.
+
+## Comparing saved notebook pages
+
+From an SDK checkout, run `cargo run --locked --example observed-page-insertion -- before.json after.json`
+to find the page added immediately after the original page. Each JSON file
+contains the same notebook's `documentId`, its ordered `activePageOrder` UUID
+array, and its `savedPageId`. The first saved selection identifies the original
+page. The second may be null if the selection is unknown.
+
+The command reports the new page UUID when the rest of the order is intact.
+It reports the saved selection separately. To establish what is visible, use
+an observation from the tablet screen.
 
 ## Saved development capture evidence
 

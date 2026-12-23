@@ -1,7 +1,7 @@
 # resident-native-adapter Specification
 
 ## Purpose
-TBD - created by archiving change integrate-resident-native-adapter. Update Purpose after archive.
+Define how the SDK connects to a supervised editor, verifies the selected page and its order, captures a source and requests an adjacent page within the active adapter's limits.
 ## Requirements
 ### Requirement: Resident protocol correspondence
 The SDK SHALL bound and version every resident control frame, bind it to the
@@ -215,3 +215,142 @@ licenses and a checksum list, and remain separate from the Rust crate.
 #### Scenario: A changed source or native artifact is supplied
 - **WHEN** the upstream source archive, compiled library or profile does not match its pinned digest
 - **THEN** the build refuses to emit an installed Reader bundle
+
+### Requirement: Resolve an admitted request in the active Qt editor
+
+An editor host SHALL resolve the focused window and its current document controller on the GUI thread under the active request and host permission. It SHALL use the existing document order and insertion checks and report the selected page independently of the insertion result.
+
+#### Scenario: The new page is adjacent while the original is still selected
+
+- **WHEN** the controller inserts the requested page between two existing pages and the current selection stays on the original
+- **THEN** the insertion reply identifies the new page and the verified order
+- **AND** a fresh observation identifies the original as selected
+- **AND** reconciliation reports target presence without issuing another insertion
+
+#### Scenario: The editor cannot accept the request
+
+- **WHEN** the host has no matching active view, live permission or authenticated request
+- **THEN** the adapter cannot submit a page creation
+- **AND** loss of the expected result after submission cannot be reported as a successful insertion
+
+### Requirement: Explicit Reader plugin for a supervised Qt editor
+
+The SDK SHALL provide a separately built opt-in Qt generic plugin that serves the existing Reader operations on the GUI thread. Before publishing an endpoint it SHALL verify the editor and loaded plugin identities and consume the original direct supervisor's single-use admission. A refusal SHALL leave the editor able to run without the endpoint.
+
+#### Scenario: A supervised editor explicitly selects the Reader plugin
+
+- **WHEN** a matching editor requests the plugin with its parent's fresh admission
+- **THEN** that parent can observe the focused page, capture it, request a single insertion, check the new order and independently observe the actual selection through the authenticated channel
+- **AND** an unresolved insertion cannot be repeated through another request
+
+#### Scenario: No approved editor session
+
+- **WHEN** the plugin has no matching editor or its admission is absent, expired, mismatched or already consumed
+- **THEN** the plugin publishes no endpoint and makes no edit
+- **AND** the existing installed profile and the editor's normal startup remain unchanged
+
+### Requirement: Inspect neighboring page ink without changing the selection
+
+The opt-in resident adapter SHALL accept a bounded read-only query naming
+the document, selected page, immediately preceding page and one source
+rectangle. It SHALL return only complete line bounds reported by that
+preceding page's controller during the same guarded observation. It SHALL
+NOT select, erase, navigate, change focus or grant authority to edit.
+
+#### Scenario: Previous page still present
+
+- **WHEN** the active scene and the requested previous page agree with the same document and order before and after the query
+- **THEN** the client receives zero or more whole rectangles in the original portrait raster
+- **AND** a line that crosses the query boundary retains its full reported bounds
+
+#### Scenario: Missing, changed or unsupported neighbor
+
+- **WHEN** the preceding scene is missing, another page is selected, the controller is reused, the geometry is unsupported or the result exceeds its bound
+- **THEN** the operation returns no usable observation and changes neither page
+
+#### Scenario: Invalid frame
+
+- **WHEN** an identity is missing, the pages match, a rectangle is empty or outside the raster, the result exceeds 512 lines or the reply does not correspond to the request
+- **THEN** the client or endpoint refuses the frame without admitting a mutation
+
+### Requirement: Temporary progress beside the selected heading
+
+The supervised Qt editor SHALL accept a pending label only for a matching active document and page with an unambiguous visible text editor and room beside its heading. The operation SHALL NOT change text, caret, focus, ink, undo history or selection. The protocol SHALL reject invalid identities and mismatched replies.
+
+#### Scenario: A client waits for an answer
+
+- **WHEN** the client requests progress on the selected page with room beside the heading
+- **THEN** the editor attaches one noninteractive Working… label to that field and acknowledges the attachment
+- **AND** no editable text or document operation is issued
+
+#### Scenario: The display owner changes
+
+- **WHEN** the field changes, the selected view is lost, another request starts or the connection closes
+- **THEN** the label disappears without modifying the page or returning on a later visit
+
+#### Scenario: The editor is slow to respond
+
+- **WHEN** a client offers the label through the nonblocking operation
+- **THEN** it attempts one write without waiting for a reply, reports only submission and retires the connection on a partial or failed send
+- **AND** closing the display connection adds no document mutation to reconcile
+
+#### Scenario: No safe heading is visible
+
+- **WHEN** the selected page differs, the editor is ambiguous or the header cannot fit the label
+- **THEN** the plugin refuses the display and leaves the document untouched
+
+### Requirement: Supervised editor notebook capacity
+
+The supervised Qt editor SHALL accept up to 256 original pages for insertion and represent up to 257 pages for selection observation, reconciliation and source capture. It SHALL maintain complete ordered identities, existing deadlines, frame bounds and refusal on inconsistent evidence. Older native record readers and pre-v4 messages SHALL retain their prior limits.
+
+#### Scenario: Insert within a longer notebook
+
+- **WHEN** the supervised editor admits an insertion into a notebook of 17 through 256 pages
+- **THEN** the edit can proceed with the full original order and succeeds only with one new target immediately after the source and every original still in order
+
+#### Scenario: Revisit the enlarged order
+
+- **WHEN** the editor observes or captures the selected page after insertion into a 256-page notebook
+- **THEN** the matching client can read all 257 page IDs and reject any mismatched capture
+
+#### Scenario: No room to insert
+
+- **WHEN** another insertion is requested with 257 existing pages
+- **THEN** refuse before calling the editor mutation
+
+### Requirement: Pending feedback during a draft wait
+
+A client with a matching supervised editor MAY request temporary heading feedback on a draft subscription. The editor SHALL preserve the ordinary draft binding, explicit action, single correlated reply and acknowledgement semantics. It SHALL arm the accepted wait before attempting presentation. The optional label SHALL NOT change document content or consume input.
+
+#### Scenario: Submit while a reply is pending
+
+- **WHEN** an opted-in draft wait targets the selected conversation and there is room beside the heading
+- **THEN** the editor can show one temporary label while listening on the same connection
+- **AND** the next valid Submit yields the ordinary draft reply without an intermediate status reply
+
+#### Scenario: Feedback cannot be shown or the wait ends
+
+- **WHEN** the editor cannot fit the label or the visual guard expires
+- **THEN** the display is omitted or removed without canceling a valid listener
+- **AND** the label retires on submission, refusal or loss of the owning connection or page
+
+#### Scenario: Ordinary draft wait
+
+- **WHEN** a client requests a plain draft wait
+- **THEN** the editor listens without requesting a progress label
+
+### Requirement: Discoverable Return submission on an idle draft wait
+
+A client MAY explicitly request a temporary shortcut hint while waiting for an ordinary draft. The selected editor SHALL arm the wait before offering the hint. It SHALL show the hint only for an unchanged, writable page with an empty input immediately below the heading and a binding that accepts unmodified Return and a newline commit. Presentation SHALL neither edit the notebook nor intercept input, change focus or send an additional reply.
+
+#### Scenario: A matching editor has room beside the heading
+
+- **WHEN** the client requests the hint on a matching selected page with space for the label
+- **THEN** the editor can show “Type below · Return to send” beside the heading
+- **AND** typing, submission, departure or disconnect retires the hint and a valid Submit uses ordinary draft acknowledgement
+
+#### Scenario: Another shortcut or no room
+
+- **WHEN** the transcript or shortcut does not match, the input is occupied or read-only, or the label does not fit
+- **THEN** the editor omits the hint and keeps the accepted wait
+- **AND** ordinary waits stay silent and progress requests retain their existing label
