@@ -153,9 +153,9 @@ requests, Manager packaging and final package matrices remain separate scope.
 - [Delivered baseline collector](https://github.com/s116821/ReMarkableOpenSDK/blob/9a35714643850ab2cfdc5991552ec5f5be304a6e/scripts/collect_rm1_baseline.py)
 - [Delivered metadata scope and observations](https://github.com/s116821/ReMarkableOpenSDK/blob/9a35714643850ab2cfdc5991552ec5f5be304a6e/docs/rm1-input-geometry.md)
 
-Source basis: exact shipped source, preserved sanitized RM1 baseline and reviewed
-metadata records. Reuse and sequencing are design judgments. No builds, native
-artifacts, tablet observations, recovery tests or compatibility passes are added.
+The earlier comparison used shipped source, a sanitized RM1 baseline and
+reviewed metadata. It added no builds or tablet observations. The later
+3.29.1.0 trials appear in the physical evidence sections above.
 
 ## Typed-binding precode checkpoint
 

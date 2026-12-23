@@ -111,7 +111,8 @@ The supervisor checked the stock selection, page order, source frame and
 expected neighbor before each turn. The [planner](../examples/rm1_page_button.rs)
 and [one-pulse helper](../scripts/rm1_page_button.c) were unchanged from
 v0.22.0. Each key was submitted once. Two fresh framebuffer reads and
-bracketing metadata reads were recorded at each destination.
+bracketing metadata reads were recorded at each destination. No independent
+observer watched the physical panel during this trial.
 
 | Observed view | USB index | Stored page and revision | Circle overlap | Square overlap |
 | --- | ---: | --- | ---: | ---: |
