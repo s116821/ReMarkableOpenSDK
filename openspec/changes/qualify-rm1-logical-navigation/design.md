@@ -5,7 +5,10 @@
 The current integration reference is [SDK v0.22.0](https://github.com/s116821/ReMarkableOpenSDK/releases/tag/v0.22.0)
 at `9a35714643850ab2cfdc5991552ec5f5be304a6e`. The earlier v0.2.0 comparison
 remains historical. Both the shipped display and button checks and the
-research admission checks apply to this source. All nine native tasks remain open.
+research admission checks apply to this source. The [backed-up ink fixture](../../../docs/rm1-framebuffer-capture.md#two-page-ink-notebook-on-firmware-32910)
+establishes the assigned page order and both supervised transitions on
+3.29.1.0. Eight native qualification tasks remain open. The original
+3.28.0.172 target has no corresponding device trial.
 
 Reuse persistent identities, LogicalDirection/NavigationRequest, resident
 protocol revision 4, authenticated retained-directory transport, one-use
@@ -497,7 +500,7 @@ only for valid file-backed place, never as live zero evidence. Existing eager
 NOW admission remains required. Every actual live word must equal0; a nonzero
 provider or lazy stub refuses without calling it or falling back to dlsym.
 Current zero cannot establish safety of constructors that ran before admission.
-All nine native gates, actual startup/runtime proof, TLS and closure remain open.
+At this earlier checkpoint all nine gates, startup, TLS and closure remained open.
 
 ## Side-button qualification on installed firmware 3.29.1.0
 

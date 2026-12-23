@@ -10,11 +10,11 @@ runtime framework, device action or mock producer is introduced.
 | --- | --- | --- | --- |
 | Persistent identity | Uuid/PageKey/OperationId and logical adjacent requests | Baseline and metadata do not identify a current source page | Refuse missing/stale current source, target or complete ordered identity; never create a live guard from a persistent key |
 | Exact runtime | Exact-build loader/activation and artifact binding pattern | Historical ARMv7, firmware3.28.0.172, Qt6.10.3; hashes below | RM1 provider/ABI/native joins and mappings remain unqualified; same versions or ARM target do not admit the RM2 profile |
-| Kernel input metadata | Delivered read-only metadata helper and refusal approach | Historical event2/cyttsp5_mt, X0..767,Y0..1023, slots0..31 | No fresh device/orientation/contact-release mapping; bounds do not authorize input |
-| Logical gesture | LogicalDirection and existing gesture-planner interface | Portrait RM1 side-button plan exercised on the two-page PDF | Verify the current native source, orientation and fresh adjacent target before enabling a supported path |
+| Kernel input metadata | Delivered read-only metadata helper and refusal approach | Five supervised portrait controls on 3.29.1.0 used event2/cyttsp5_mt, X 0..767, Y 0..1023, slots 0..31 | No general gesture or landscape qualification. Static bounds alone cannot authorize input. |
+| Logical gesture | LogicalDirection and existing gesture-planner interface | Portrait RM1 side-button plan exercised on a PDF and an editable ink notebook | Verify the current native source, orientation and fresh adjacent target before enabling a supported path |
 | Resident transport | Revision4 frames, authenticated retained-directory peer, boot/process/nonces, absolute deadlines and journal-before-dispatch | Source contracts transfer; no RM1 endpoint is qualified | Mismatched/stale peer/profile/admission refuses before work; connection loss after effects preserves uncertainty, never replay |
 | Native current page/order | Reader join/full-order observation algorithm and fixture patterns from returned research | No qualified RM1 source/target/order producer | Validate own original Reader/document/controller, selected page and unchanged full order; unknown/stale join refuses before input |
-| Historical capture | Identity-bracketed native capture and strict owned PNG correspondence | [Physical RM1 framebuffer read](#physical-rm1-display-read) at 1404 × 1872 | Both full-screen PDF landmarks matched on 3.29.1.0. Foreground page, visit and panel settlement remain unqualified. |
+| Historical capture | Identity-bracketed native capture and strict owned PNG correspondence | [Physical RM1 framebuffer read](#physical-rm1-display-read) at 1404 × 1872 | Both PDF and ink landmarks matched on 3.29.1.0. Foreground page, visit and panel settlement remain unqualified. |
 | Completion/settling | Request/result correspondence and separate target reacquisition pattern | No qualified RM1 post-transition or settling evidence | Intended target/order plus required settled render must be established independently; historical pixels alone cannot authorize writes |
 | Native selection | SelectAdjacent wire semantics and candidate implementation references | Installed RM2 insertion variant leaves native Select disabled; no RM1 route enabled | No dispatch merely because a frame can be encoded; do not substitute direct opening for logical gestures |
 | Physical lifetime | Existing resident owner retirement/quarantine and independent supervisor recovery approach | RM1 native object/control/Task lifetime and service recovery unqualified | Timeout/logical retirement is not physical callback completion; unknown owners/effects remain quarantined without write/retry |
@@ -45,6 +45,18 @@ The stock backup contained the original PDF, two ordered page IDs and
 redirects `[0, 1]`. The format-1 page table has no saved visit revision.
 An index cannot distinguish the overview from a selected page.
 
+### Editable ink on firmware 3.29.1.0
+
+The [supervised notebook trial](../../../docs/rm1-framebuffer-capture.md#two-page-ink-notebook-on-firmware-32910)
+preserved the assigned page order and ink through Next and Previous.
+The stored revision advanced on each turn. The returned full page and
+Page overview both retained the same page UUID and revision, with identical
+metadata and content bytes. Even two matching full-frame captures preceded
+later changes in the counter. Require independent evidence of the active
+view and completion.
+
+### Runtime comparison on firmware 3.29.1.0
+
 Two passive samples of the same stock session found 85 distinct files with
 executable mappings. For each, the mapped device and inode matched the file
 on disk. Eighty matched the [RM1 6.0.112 kit](https://developer.remarkable.com/links)
@@ -54,7 +66,21 @@ plugin, both QtWebApp libraries and libdatachannel. This records file identity
 only. Actual provider binding, startup, dynamic lifetime and display completion
 still require independent evidence.
 
+For the [reviewed source](https://github.com/s116821/ReMarkableOpenSDK/pull/105),
+the three unlinked ARM objects referenced 286 distinct undefined names.
+Five had definitions in the input set and one was the linker-generated
+global offset table name. Of the remaining 280, 279 had default export
+candidates in the eight selected provider libraries. The SDK startup object
+`crtbeginS.o` defined the remaining hidden name, `__dso_handle`.
+Both libc and libstdc++ exported `__aeabi_atexit` under different versions.
+This comparison cannot select the actual provider, prove final link closure
+or qualify runtime admission.
+
 ## Observation-only source preparation checkpoint
+
+The source checkpoints below predate the 3.29.1.0 notebook trial.
+See the [current qualification checklist](tasks.md#remaining-native-qualification)
+for the status of the disposable fixture and outstanding native work.
 
 The November5 private comparison recorded in REM-49 found the four Reader anchors
 in embedded compressed QML and matched the checked static page-map/readiness and
@@ -127,9 +153,9 @@ requests, Manager packaging and final package matrices remain separate scope.
 - [Delivered baseline collector](https://github.com/s116821/ReMarkableOpenSDK/blob/9a35714643850ab2cfdc5991552ec5f5be304a6e/scripts/collect_rm1_baseline.py)
 - [Delivered metadata scope and observations](https://github.com/s116821/ReMarkableOpenSDK/blob/9a35714643850ab2cfdc5991552ec5f5be304a6e/docs/rm1-input-geometry.md)
 
-Source basis: exact shipped source, preserved sanitized RM1 baseline and reviewed
-metadata records. Reuse and sequencing are design judgments. No builds, native
-artifacts, tablet observations, recovery tests or compatibility passes are added.
+The earlier comparison used shipped source, a sanitized RM1 baseline and
+reviewed metadata. It added no builds or tablet observations. The later
+3.29.1.0 trials appear in the physical evidence sections above.
 
 ## Typed-binding precode checkpoint
 

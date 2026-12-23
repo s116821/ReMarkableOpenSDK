@@ -43,13 +43,15 @@ typed-binding implementation delivered in [SDK PR40](https://github.com/s116821/
 - [x] Verify null production profile, duplicate/domain/refusal controls and matching SDK compile compatibility. Six host contract tests pass, emitted ABS32/self controls report8positive/94refusals, existing typed controls6positive/98negative and13PT_DYNAMIC refusals; actual matching SDK ARM compile/syntax passes. Same passive probe refuses emitted FUNC ABS32 A0 against delivered0109269 and accepts it with this source.
 - [x] Obtain independent review, current required hosted checks and normal research-branch integration of the finite source/spec/evidence handoff. [SDK PR42](https://github.com/s116821/ReMarkableOpenSDK/pull/42) merged as `59edae7093f578e7ae13deb7250cd6cc1865144f` after [exact-head CI](https://github.com/s116821/ReMarkableOpenSDK/actions/runs/42170384711) passed. This completes only the finite source delivery, not native qualification.
 
-Further CRT/startup safety, TLS, closure and all nine native tasks remain open. This source
+At that checkpoint CRT/startup safety, TLS, closure and all nine native tasks remained open. This source
 increment does not archive or claim completion of the unfinished qualification.
 
 ## Remaining native qualification
 
 - [ ] Coordinate the exact RM1 observation/input/render profile against the shipped SDK boundary with Main and the SDK owner; generic capability/historical facts remain insufficient.
-- [ ] Establish an own disposable RM1 fixture with full backup and exact source/target/order evidence.
+- [x] Back up a disposable two-page RM1 notebook and verify the exact assigned
+  source, adjacent target and order on [3.29.1.0](../../../docs/rm1-framebuffer-capture.md#two-page-ink-notebook-on-firmware-32910).
+  The original 3.28.0.172 target still needs a separate device trial.
 - [ ] Independently qualify the real RM1 model/runtime/input profile and orientation mapping; kernel bounds alone are insufficient.
 - [ ] Review requirements/design/scenarios against the coordinated shared contract before implementing the RM1 adapter.
 - [ ] Implement supported logical Next/Previous with at most one gesture and no RM2 fallback.
@@ -72,7 +74,7 @@ increment does not archive or claim completion of the unfinished qualification.
   [exact-head CI](https://github.com/s116821/ReMarkableOpenSDK/actions/runs/42173380109)
   passed. The reviewed source tree is unchanged by final ancestry reconciliation.
 
-All nine native gates remain open; no full qualification sync/archive is selected.
+At the optional CRT checkpoint, all nine native gates remained open.
 
 ## Passive display capture for the fixture trial
 
