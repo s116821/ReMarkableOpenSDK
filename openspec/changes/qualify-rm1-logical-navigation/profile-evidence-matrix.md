@@ -236,3 +236,11 @@ byte from the unchanged sources. Both sets require a complete version table,
 one expected index for the group and a separate check of all four live words.
 This comparison covers file metadata only. It supplies no stock profile,
 resolved slot values or proof of safe startup.
+
+The revised parser at `a7fc5f5217baf388dcf1d5e6b2d31c1dfca7dc9c` matched
+each kit's generated consumer with the expected constant and rejected it
+with the opposite constant. On a first-generation tablet running 3.29.1.0,
+a bounded ARM reader checked the three imports and four file sites at
+index 0 in the previously rehearsed Qt file received on standard input.
+It did not load the plugin or inspect the editor. The temporary executable
+was removed. This supplies no live binding or service recovery evidence.

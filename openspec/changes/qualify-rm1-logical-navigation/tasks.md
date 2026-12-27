@@ -94,4 +94,4 @@ At the optional CRT checkpoint, all nine native gates remained open.
 - [x] Reproduce the difference with the unchanged fixture recipe, compare the previous sample and inspect the owned Qt observation plugin.
 - [x] Bind the three optional imports and four sites to one explicit raw version index. Preserve the previous default, required version table and runtime zero checks.
 - [x] Cover opposite indices, mixed groups, hidden bits, missing evidence and nonzero words while keeping ordinary symbol checks independent.
-- [ ] Verify both compiler outputs and the exact owned Qt artifact with the updated parser, compile the ARM source and obtain independent review.
+- [x] Verify both compiler outputs and the exact owned Qt artifact with the updated parser, compile the ARM source and obtain independent review.
