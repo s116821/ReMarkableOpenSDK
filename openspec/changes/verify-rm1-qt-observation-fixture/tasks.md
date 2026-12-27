@@ -9,6 +9,8 @@
 - [x] 2.1 Compile the fixture against the matching ARM Qt kit and inspect the build boundary without activation.
 - [ ] 2.2 Review the code and evidence, validate, synchronize and archive this fixture scope only.
 - [ ] 2.3 Verify hosted CI for the exact delivery and retain all native qualification gates.
-- [ ] 2.4 Exercise one supervised offscreen observation on the verified ARM runtime and check the original reader session and cleanup.
+- [x] 2.4 Exercise one supervised offscreen observation on the verified ARM runtime and check the original reader session and cleanup.
 
-The 6.0.112 RM1 toolchain compiled and linked the private test executable and plugin against Qt 6.10.3. The ARM hard-float library binds eagerly and its dependency table contains the expected Qt and system libraries. This was a build and inspection only. The stock application and pre-main profile were left unchanged.
+The 6.0.112 RM1 toolchain compiled and linked the private test executable and plugin against Qt 6.10.3. The ARM hard-float library binds eagerly and its dependency table contains the expected Qt and system libraries. A separate offscreen run on the first-generation tablet used [source d2a547c](https://github.com/s116821/ReMarkableOpenSDK/commit/d2a547c7b49d92476cceef2422e70692b0e9a599) and firmware 3.29.1.0. The owned application authenticated the component, identified page 18 of 20 and verified the complete synthetic order in one Observe. Qt reported a missing UTF-8 locale. The IDs were ASCII, so no text compatibility claim follows.
+
+The stock reader session, screen, test ink and PDF were unchanged. The temporary application and socket directory were removed. The stock application did not host this component. No stock selector, physical refresh, recovery or pre-main admission was qualified.
