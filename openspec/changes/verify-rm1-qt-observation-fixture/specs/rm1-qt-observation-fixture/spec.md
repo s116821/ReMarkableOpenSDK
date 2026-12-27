@@ -18,3 +18,8 @@ The SDK research fixture SHALL bind an observation-only Qt plugin to the exact t
 #### Scenario: Unrelated process
 - **WHEN** an unrelated executable, profile, artifact or peer tries to participate
 - **THEN** the component SHALL grant no access and SHALL never use the normal editor plugin as a fallback.
+
+#### Scenario: Single observation on the target runtime
+- **WHEN** the operator starts the dedicated offscreen observation mode under the target Qt runtime
+- **THEN** the application SHALL issue only one Observe operation on its own synthetic pages, verify the full result and exit with a fixed status.
+- **AND** it SHALL require the offscreen platform and software renderer and SHALL confer no stock editor or tablet input authority.

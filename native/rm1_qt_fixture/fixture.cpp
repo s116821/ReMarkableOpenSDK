@@ -1,5 +1,6 @@
 // Owned Qt application and its supervisor. No tablet data or editing API.
 #include "../resident/activation.h"
+#include <QDir>
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QProcess>
@@ -162,8 +163,11 @@ Frame exchange(QLocalSocket &peer, const Frame &request) {
     }
 }
 
-void run(const QString &root, bool mismatch) {
-    QTemporaryDir directory(QStringLiteral("/tmp/buddy-observe-XXXXXX"));
+enum class Trial { Mismatch, Hosted, ObserveOnce };
+
+void run(const QString &root, Trial trial) {
+    const bool mismatch = trial == Trial::Mismatch;
+    QTemporaryDir directory(QDir::tempPath() + QStringLiteral("/buddy-observe-XXXXXX"));
     require(directory.isValid(), "private admission directory");
     const auto executable = QCoreApplication::applicationFilePath();
     auto hashes = digest(root + "/profile.json") + digest(executable) +
@@ -246,21 +250,23 @@ void run(const QString &root, bool mismatch) {
                     "selected page and complete editor order");
         };
         stable();
-        control('B');
-        // Commands 7 through 9 are outside this build's protocol features.
-        for (int kind : {1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18}) {
-            const auto reply = call(quint8(kind));
-            require(reply.kind == 3 && reply.rejection == 0, "non-observe command admitted");
+        if (trial == Trial::Hosted) {
+            control('B');
+            // Commands 7 through 9 are outside this build's protocol features.
+            for (int kind : {1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18}) {
+                const auto reply = call(quint8(kind));
+                require(reply.kind == 3 && reply.rejection == 0, "non-observe command admitted");
+            }
+            control('E');
+            stable();
+            control('H');
+            for (int i = 0; i < 2; ++i) {
+                const auto reply = call(0);
+                require(reply.kind == 3 && reply.rejection == 3, "lost or hidden scene supplied facts");
+            }
+            control('R');
+            stable();
         }
-        control('E');
-        stable();
-        control('H');
-        for (int i = 0; i < 2; ++i) {
-            const auto reply = call(0);
-            require(reply.kind == 3 && reply.rejection == 3, "lost or hidden scene supplied facts");
-        }
-        control('R');
-        stable();
     }
     require(process.write("Q", 1) == 1 && process.waitForFinished(5000) &&
             process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0,
@@ -269,11 +275,25 @@ void run(const QString &root, bool mismatch) {
 }
 
 int main(int argc, char **argv) {
+    // Never open a window on the tablet's panel. Check the command line
+    // before Qt can consume a platform override or extra plugin arguments.
+    const bool childArgs = argc == 4 && QByteArray(argv[1]) == "--child" &&
+        QByteArray(argv[2]) == "-plugin" && QByteArray(argv[3]).startsWith("buddyobserve:/");
+    const bool once = argc == 3 && QByteArray(argv[1]) == "--observe-once";
+    require(childArgs || ((argc == 2 || once) && QByteArray(argv[argc - 1]).startsWith('/')),
+            "fixture [--observe-once] ABSOLUTE_OUTPUT_DIRECTORY");
+    require(qgetenv("QT_QPA_PLATFORM") == "offscreen" && qgetenv("QT_QUICK_BACKEND") == "software",
+            "offscreen software rendering required");
     QGuiApplication app(argc, argv);
+    require(QGuiApplication::platformName() == "offscreen", "unexpected fixture platform");
     const auto args = app.arguments();
-    if (args.contains("--child")) return child(app);
-    require(args.size() == 2, "fixture OUTPUT_DIRECTORY");
-    run(args.at(1), true);
-    run(args.at(1), false);
+    if (childArgs) return child(app);
+    if (once) {
+        run(args.last(), Trial::ObserveOnce);
+        std::puts("observed synthetic page 18 of 20, complete order verified");
+        return 0;
+    }
+    run(args.at(1), Trial::Mismatch);
+    run(args.at(1), Trial::Hosted);
     std::puts("PASS hosted RM1 Qt observation fixture: identity, full order, command isolation, selection loss");
 }

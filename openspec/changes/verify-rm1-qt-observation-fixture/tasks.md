@@ -9,5 +9,6 @@
 - [x] 2.1 Compile the fixture against the matching ARM Qt kit and inspect the build boundary without activation.
 - [ ] 2.2 Review the code and evidence, validate, synchronize and archive this fixture scope only.
 - [ ] 2.3 Verify hosted CI for the exact delivery and retain all native qualification gates.
+- [ ] 2.4 Exercise one supervised offscreen observation on the verified ARM runtime and check the original reader session and cleanup.
 
 The 6.0.112 RM1 toolchain compiled and linked the private test executable and plugin against Qt 6.10.3. The ARM hard-float library binds eagerly and its dependency table contains the expected Qt and system libraries. This was a build and inspection only. The stock application and pre-main profile were left unchanged.

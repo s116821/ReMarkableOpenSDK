@@ -14,4 +14,4 @@ Add a fixture-only Qt generic plugin, a dedicated test application and hosted in
 
 ## Impact
 
-Only SDK research sources, their hosted checks and documentation change. No production profile, tablet launch, installation, package, wire format, firmware qualification or device capability follows from this fixture.
+Only SDK research sources, their hosted checks and documentation change. No production profile, stock editor launch, installation, package, wire format, firmware qualification or device capability follows from this fixture.
