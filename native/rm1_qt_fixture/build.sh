@@ -45,6 +45,27 @@ compile -shared "$root/plugin.cpp" -o "$out/generic/libbuddyobserve.so"
 cd "$out"
 sha256sum fixture profile.json generic/libbuddyobserve.so > SHA256SUMS
 if [ "$profile" = hosted-qt-observation-fixture ]; then
-    QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_PLUGIN_PATH="$out" \
-        timeout --kill-after=1s 60s "$out/fixture" "$out"
+    export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_PLUGIN_PATH="$out"
+    timeout --kill-after=1s 60s "$out/fixture" "$out"
+    reply=$(timeout --kill-after=1s 30s "$out/fixture" --observe-once "$out")
+    test "$reply" = 'observed synthetic page 18 of 20, complete order verified'
+
+    # A crash, timeout or late failure inside Qt is not a pre-launch refusal.
+    expect_refusal() {
+        expected=$1
+        shift
+        status=0
+        reply=$(timeout --kill-after=1s 5s "$@" 2>&1) || status=$?
+        test "$status" = 1 && test "$reply" = "FAIL $expected" || exit 1
+    }
+    arguments='fixture [--observe-once] ABSOLUTE_OUTPUT_DIRECTORY'
+    rendering='offscreen software rendering required'
+    expect_refusal "$arguments" "$out/fixture" --observe-once .
+    expect_refusal "$arguments" "$out/fixture" --observe-once "$out" -platform invalid
+    expect_refusal "$arguments" "$out/fixture" --child -plugin buddyobserve:/tmp -platform invalid
+    expect_refusal "$rendering" env -u QT_QPA_PLATFORM "$out/fixture" --observe-once "$out"
+    expect_refusal "$rendering" env QT_QPA_PLATFORM=invalid "$out/fixture" --observe-once "$out"
+    expect_refusal "$rendering" env -u QT_QUICK_BACKEND "$out/fixture" --observe-once "$out"
+    expect_refusal "$rendering" env QT_QUICK_BACKEND=invalid "$out/fixture" --observe-once "$out"
+    echo 'PASS hosted RM1 single observation and pre-launch refusals'
 fi
