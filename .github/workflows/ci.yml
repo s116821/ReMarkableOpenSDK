@@ -119,6 +119,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y qt6-base-dev qt6-base-private-dev qt6-declarative-dev qml6-module-qtquick qml6-module-qtqml-workerscript
           python -B native/rm1_observation/build_contract_test.py -v
+          RM1_QT_FIXTURE_OUTPUT="$RUNNER_TEMP/rm1-qt-fixture" sh native/rm1_qt_fixture/build.sh
           READ_ONLY_DISPATCH_TEST_OUTPUT="$RUNNER_TEMP/read-only-dispatch" sh native/resident/read_only_dispatch_test.sh
           cargo +1.98.1 test --locked --offline --features native-adapter --test resident_wire_vectors -- --ignored
           RESIDENT_TEST_OUTPUT="$RUNNER_TEMP/resident-wire" sh native/resident/wire_test.sh
