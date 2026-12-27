@@ -45,6 +45,8 @@ struct OptionalCrtNull {
     std::uint32_t dynsymIndex=0;
     const BindingSite *sites=nullptr;
     std::size_t siteCount=0;
+    // The expected raw entry comes from the profile, never the inspected file.
+    std::uint16_t versionIndex=1;
 };
 inline int optionalCrtName(const char *name) noexcept {
     if(!name)return -1;
@@ -55,12 +57,13 @@ inline int optionalCrtName(const char *name) noexcept {
 }
 inline bool optionalCrtShape(const OptionalCrtNull &pin) noexcept {
     const auto name=optionalCrtName(pin.name);
-    if(name<0||!pin.dynsymIndex||pin.dynsymIndex>=65536||!pin.sites||pin.siteCount!=(name==2?2u:1u))return false;
+    if(name<0||!pin.dynsymIndex||pin.dynsymIndex>=65536||pin.versionIndex>1||
+       !pin.sites||pin.siteCount!=(name==2?2u:1u))return false;
     unsigned glob=0,jump=0;
     for(std::size_t i=0;i<pin.siteCount;++i) {
         const auto &s=pin.sites[i];
         if(s.consumer!=Consumer::Adapter||!s.offset||s.offset%4||s.dynsymIndex!=pin.dynsymIndex||
-           s.versionIndex!=1||s.addend)return false;
+           s.versionIndex!=pin.versionIndex||s.addend)return false;
         if(s.relocation==21)++glob;
         else if(s.relocation==22&&name==2)++jump;
         else return false;
@@ -157,7 +160,8 @@ inline bool complete(const Profile &p) noexcept {
     std::array<bool,3> crtNames{};
     for(std::size_t i=0;i<p.optionalCrtCount;++i) {
         const auto &pin=p.optionalCrt[i];
-        if(!optionalCrtShape(pin)||totalSites>8192-pin.siteCount)return false;
+        if(!optionalCrtShape(pin)||pin.versionIndex!=p.optionalCrt[0].versionIndex||
+           totalSites>8192-pin.siteCount)return false;
         totalSites+=pin.siteCount;const auto name=std::size_t(optionalCrtName(pin.name));
         if(crtNames[name])return false;
         crtNames[name]=true;

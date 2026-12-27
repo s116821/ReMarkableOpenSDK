@@ -182,12 +182,20 @@ SHALL remain outside this slice, with null production profile and native gates o
 ### Requirement: Finite optional CRT null-only bindings
 The RM1 source SHALL represent only the three observed undefined optional CRT
 names in a distinct no-provider domain and SHALL refuse every nonzero live slot.
+The three pins and four sites SHALL specify one raw symbol version index,
+defaulting to 1. Index 0 SHALL require explicit selection on all three pins.
+The required file version table SHALL match each pin exactly.
 
 #### Scenario: Exact eager zero bindings
-- **WHEN** the exact weak/default/NOTYPE/SHN_UNDEF/value0/size0 raw-versym1 imports
+- **WHEN** the exact weak/default/NOTYPE/SHN_UNDEF/value0/size0 imports
   and four reviewed Adapter GLOB_DAT/JUMP_SLOT sites match the pinned file and
   existing eager/mapping admission, and every actual slot is zero
 - **THEN** only that null-only binding condition passes, without a call or lookup
+
+#### Scenario: Reject conflicting optional version evidence
+- **WHEN** the optional pins mix indices, any site or file disagrees with its pin, the index is outside 0 and 1, a hidden bit is set or the version table is unavailable
+- **THEN** verification SHALL refuse without changing the expected form or accepting a default for missing evidence
+- **AND** provider and artifact-self version checks SHALL remain independent
 
 #### Scenario: Unknown or nonzero optional binding
 - **WHEN** a name, definition, version, site, count or mapping differs, a domain

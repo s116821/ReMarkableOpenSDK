@@ -490,7 +490,15 @@ self-preemption negatives must distinguish old refusal from new finite positives
 
 Only _ITM_registerTMCloneTable and _ITM_deregisterTMCloneTable each have one
 Adapter GLOB_DAT site; __gmon_start__ has one Adapter GLOB_DAT and one JUMP_SLOT.
-Pin exact dynsym/raw-versym1 and require SHN_UNDEF, STT_NOTYPE, STB_WEAK, default
+Pin the exact dynsym index and raw version entry. The original 5.8.203
+fixture uses 1. The same fixture built with the 6.0.112 kit and its independently
+built offscreen Qt plugin both use 0. Keep 1 as the default. An explicit 0
+on every optional record can describe the latter form. All three records and
+all four sites must agree. Inspect the complete raw value in the required
+version table, including its high bit. Never select the expectation from
+the file or infer zero from an absent table. Neither encoding establishes
+the value of a live slot. Provider and artifact-self rules are unchanged.
+Require SHN_UNDEF, STT_NOTYPE, STB_WEAK, default
 visibility, value0 and size0. Separate OptionalCrtNull records have no provider
 or version string; all three names/four sites must be represented exactly if
 this optional domain is present. Unknown, duplicate or cross-domain names/sites
