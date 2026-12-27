@@ -486,25 +486,24 @@ fn wait(
     deadline: Instant,
     progress: &mut dyn FnMut() -> TransportResult<()>,
 ) -> TransportResult<()> {
+    // A ready socket needs one fresh caller and peer check before IO.
+    // Only block after servicing progress, and check again on every wake.
+    let mut fds = [PollFd::new(stream.as_fd(), flags)];
+    let mut timeout = PollTimeout::ZERO;
     loop {
+        check_deadline(deadline)?;
+        match poll(&mut fds, timeout) {
+            Ok(0) | Err(Errno::EINTR) => {}
+            Ok(_) => return check_progress(deadline, progress),
+            Err(error) => return Err(error.into()),
+        }
         check_progress(deadline, progress)?;
         let ms = deadline
             .saturating_duration_since(Instant::now())
             .as_millis()
             .saturating_add(1)
             .min(50);
-        let mut fds = [PollFd::new(stream.as_fd(), flags)];
-        match poll(
-            &mut fds,
-            PollTimeout::try_from(ms).expect("bounded timeout"),
-        ) {
-            Ok(0) | Err(Errno::EINTR) => continue,
-            Ok(_) => {
-                check_progress(deadline, progress)?;
-                return Ok(());
-            }
-            Err(error) => return Err(error.into()),
-        }
+        timeout = PollTimeout::try_from(ms).expect("bounded timeout");
     }
 }
 fn write_all(
@@ -569,6 +568,28 @@ fn read_frame(
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn ready_socket_checks_once_before_each_transfer_and_respects_refusal() {
+        let (writer, reader) = UnixStream::pair().unwrap();
+        writer.set_nonblocking(true).unwrap();
+        reader.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut checks = 0;
+        let mut progress = || {
+            checks += 1;
+            Ok(())
+        };
+        write_all(&writer, b"x", deadline, &mut progress).unwrap();
+        let mut byte = [0];
+        let refused = read_exact(&reader, &mut byte, deadline, &mut || {
+            Err(Failure::Progress(io::ErrorKind::Interrupted.into()))
+        });
+        assert!(matches!(refused, Err(Failure::Progress(_))));
+        read_exact(&reader, &mut byte, deadline, &mut progress).unwrap();
+        assert_eq!(&byte, b"x");
+        assert_eq!(checks, 2);
+    }
 
     #[test]
     fn partial_write_expires_without_reset_or_full_delivery() {
