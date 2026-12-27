@@ -24,6 +24,7 @@ class Contract(unittest.TestCase):
             ran=self.run_command([str(exe)])
             self.assertEqual(ran.returncode,0,ran.stderr)
             self.assertIn('no RM1 admission',ran.stdout)
+            self.assertIn('PASS optional CRT versions 1 and 0',ran.stdout)
 
     @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux ELF/mmap mechanics')
     def test_typed_binding_mechanics(self):
@@ -32,6 +33,10 @@ class Contract(unittest.TestCase):
             built=self.run_command([os.environ.get('RSDK_HOST_CXX','c++'),'-std=c++17','-Wall','-Wextra','-Werror',str(ROOT/'bindings_test.cpp'),'-o',str(exe)])
             self.assertEqual(built.returncode,0,built.stderr)
             args=[str(exe)]
+            raw=os.environ.get('RSDK_BINDING_CRT_VERSYM','1')
+            self.assertIn(raw,('0','1'),'expected raw CRT version index 0 or 1')
+            if 'RSDK_BINDING_CRT_VERSYM' in os.environ:
+                self.assertTrue(os.environ.get('RSDK_BINDING_FIXTURE_DIR'),'explicit CRT version requires emitted fixtures')
             if os.environ.get('RSDK_BINDING_FIXTURE_DIR'):
                 fixtures=Path(os.environ['RSDK_BINDING_FIXTURE_DIR'])
                 args += [str(fixtures/name) for name in ['libbinding-fixture.so','consumer.so','main']]
@@ -42,10 +47,13 @@ class Contract(unittest.TestCase):
             ran=self.run_command(args)
             self.assertEqual(ran.returncode,0,ran.stderr)
             print(ran.stdout,end='')
+            if len(args)>1:
+                for group in ('emitted ABS32/provider', f'emitted OptionalCrtNull: raw versym {raw},',
+                              'PT_DYNAMIC file/virtual/load', 'emitted ARM/Thumb/OBJECT'):
+                    self.assertIn('PASS '+group,ran.stdout)
             if 'SKIP 32-bit host mapping' in ran.stdout:self.skipTest('host cannot allocate owned low mapping')
             self.assertIn('PASS tagged pointer',ran.stdout)
             self.assertIn('PASS real owned low mappings',ran.stdout)
-            if len(args)>1:self.assertIn('PASS emitted ARM/Thumb/OBJECT',ran.stdout)
 
     def test_direct_constructor_is_inaccessible(self):
         with tempfile.TemporaryDirectory(prefix='rm1-seal-') as work:

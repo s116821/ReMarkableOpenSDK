@@ -67,3 +67,11 @@ work. Keep COPY refusal, original nine native gates and null reviewedProfile.
 Add only the three observed optional CRT weak imports/four sites as a distinct
 no-provider null-only domain after the finite ABS32/self increment. No new native
 profile, CRT call, fallback lookup, TLS/closure scope or constructor-safety claim.
+
+## Current RM1 compiler compatibility
+
+The same optional CRT fixture built with the 5.8.203 and 6.0.112 RM1 kits
+has different raw symbol version indices. Pin the exact form for the entire
+optional group and compare it with the file. Preserve all other binding and
+startup requirements. No stock activation, installed profile or runtime
+capability is selected by this work.

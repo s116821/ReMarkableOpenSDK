@@ -243,7 +243,8 @@ public:
         const auto s=symbol(pin.dynsymIndex);
         bindingNeed(string(sections_[dynsym_].sh_link,s.st_name)==pin.name&&s.st_shndx==SHN_UNDEF&&
             ELF32_ST_TYPE(s.st_info)==STT_NOTYPE&&ELF32_ST_BIND(s.st_info)==STB_WEAK&&
-            s.st_other==STV_DEFAULT&&s.st_value==0&&s.st_size==0&&versionIndex(pin.dynsymIndex)==1);
+            s.st_other==STV_DEFAULT&&s.st_value==0&&s.st_size==0&&
+            versionIndex(pin.dynsymIndex)==pin.versionIndex);
         unsigned names=0;
         for(std::size_t i=0;i<sections_[dynsym_].sh_size/sizeof(Elf32_Sym);++i)
             if(string(sections_[dynsym_].sh_link,symbol(i).st_name)==pin.name)++names;

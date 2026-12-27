@@ -147,7 +147,7 @@ none can issue Admission. These are metadata/range/slot mechanics tests, not
 actual loader relocation, pre-main startup, live Reader/capture or tablet tests.
 
 The selected OptionalCrtNull follow-up covers exactly three undefined weak/default
-NOTYPE raw-versym1 value0/size0 imports: _ITM_registerTMCloneTable and
+NOTYPE value0/size0 imports: _ITM_registerTMCloneTable and
 _ITM_deregisterTMCloneTable each GLOB_DAT, and __gmon_start__ GLOB_DAT/JUMP_SLOT.
 It has no provider/version placeholder, lookup or call. If present, all three
 names/four sites are required, with cross-domain name/site collisions refused.
@@ -156,6 +156,20 @@ remain mandatory. Every actual slot must be zero, including the PLT word. Its
 file initializer may be nonzero and is not live zero evidence; any live provider
 address/lazy stub refuses. Current zero is not retroactive constructor safety.
 
+The 5.8.203 kit emits raw symbol version index 1 for all three imports.
+The 6.0.112 kit emits 0. Each optional record defaults to 1 and an explicit
+selection of 0 is required on every record for the newer form. All four
+sites and the corresponding entries in the required version table must
+match. A missing table, hidden bit or mixture of indices fails verification.
+The check cannot select its own expectation from the inspected artifact.
+The provider and artifact-self domains keep their existing version rules.
+
 Owned emitted-file metadata/site mutations and actual host mapped words exercise
 zero acceptance and nonzero/lazy refusal without loading ARM code. All native
 startup/provider/runtime qualification and TLS/dependency closure remain open.
+
+When checking fixture files from the 6.0.112 RM1 kit, set
+`RSDK_BINDING_CRT_VERSYM=0` alongside `RSDK_BINDING_FIXTURE_DIR` on the
+host test command. For 5.8.203 use `1` or leave the variable unset. This
+selects the expected value for the test only. No environment setting can
+select a native profile.

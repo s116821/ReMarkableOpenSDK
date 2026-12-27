@@ -2,6 +2,7 @@
 #include "bindings.h"
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <sys/mman.h>
@@ -164,12 +165,40 @@ void absSelfControls(const Fixture &provider,const Fixture &consumer) {
     std::printf("PASS emitted ABS32/provider and weak artifact-self exact sites: %u positive, %u refusals; never loaded\n",positive,negative);
 }
 void crtControls(const Fixture &consumer) {
+    // Select the expected encoding independently of the file under test.
+    const char *requested=std::getenv("RSDK_BINDING_CRT_VERSYM");
+    assert(!requested||std::strcmp(requested,"0")==0||std::strcmp(requested,"1")==0);
+    const std::uint16_t expected=requested&&requested[0]=='0'?0:1;
     BindingImage image(consumer.bytes);unsigned positive=0,negative=0;
+    // An absent or truncated table cannot supply even an explicitly pinned zero.
+    for(unsigned fault=0;fault<2;++fault) {
+        auto bytes=consumer.bytes;
+        auto section=consumer.sections[consumer.versym];
+        if(fault==0)section.sh_type=SHT_NULL;
+        else section.sh_size-=sizeof(Elf32_Half);
+        write(bytes,consumer.header.e_shoff+consumer.versym*sizeof(Elf32_Shdr),section);
+        refuses([&]{BindingImage changed(bytes);});++negative;
+    }
     auto *word=static_cast<std::uint32_t*>(mmap(nullptr,4096,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0));
     assert(word!=MAP_FAILED);unsigned lazy=0;
     for(const auto *name:{"_ITM_registerTMCloneTable","_ITM_deregisterTMCloneTable","__gmon_start__"}) {
-        auto sites=consumer.sites(name);OptionalCrtNull pin{name,std::uint32_t(consumer.index(name)),sites.data(),sites.size()};
+        auto sites=consumer.sites(name);
+        for(auto &site:sites)site.versionIndex=expected;
+        OptionalCrtNull pin{name,std::uint32_t(consumer.index(name)),sites.data(),sites.size(),expected};
         image.definition(pin);image.sites(pin,Consumer::Adapter);++positive;
+        // A different valid encoding must fail even when the pin and every
+        // site agree with one another. Also vary only the actual file entry.
+        auto oppositeSites=sites;
+        for(auto &site:oppositeSites)site.versionIndex^=1;
+        auto opposite=pin;opposite.versionIndex^=1;opposite.sites=oppositeSites.data();
+        assert(optionalCrtShape(opposite));
+        refuses([&]{image.sites(opposite,Consumer::Adapter);});++negative;
+        for(const auto raw:{opposite.versionIndex,Elf32_Half(expected|0x8000)}) {
+            auto bytes=consumer.bytes;
+            write(bytes,consumer.sections[consumer.versym].sh_offset+pin.dynsymIndex*sizeof(Elf32_Half),raw);
+            BindingImage changed(bytes);
+            refuses([&]{changed.sites(pin,Consumer::Adapter);});++negative;
+        }
         for(const auto &site:sites) {
             *word=0;assert(optionalCrtWordMatches(*word));
             for(const auto nonzero:{1u,0x1001u,UINT32_MAX}){*word=nonzero;assert(!optionalCrtWordMatches(*word));++negative;}
@@ -231,7 +260,8 @@ void crtControls(const Fixture &consumer) {
         }
     }
     assert(lazy==1);assert(munmap(word,4096)==0);
-    std::printf("PASS emitted OptionalCrtNull: %u names/four sites, %u refusals; actual owned zero/nonzero/lazy words; no ARM loading\n",positive,negative);
+    std::printf("PASS emitted OptionalCrtNull: raw versym %u, %u names/four sites, %u refusals; actual owned zero/nonzero/lazy words; no ARM loading\n",
+                unsigned(expected),positive,negative);
 }
 void emittedControls(char **paths) {
     Fixture provider(paths[0]),consumer(paths[1]),main(paths[2]);
@@ -388,6 +418,8 @@ void savedLibcControls(const char *path) {
     std::puts("PASS passive saved libc: exact versioned Thumb definitions; never loaded");
 }
 void addressControls() {
+    assert(optionalCrtWordMatches(0));
+    for(const auto word:{1u,0x1001u,UINT32_MAX})assert(!optionalCrtWordMatches(word));
     SymbolPin pin;pin.kind=SymbolKind::Function;pin.value=0x101;pin.size=8;
     FunctionExtent extent;assert(functionExtent(0x1000,pin,extent));assert(extent.callable==0x1101&&extent.code==0x1100&&extent.end==0x1108);
     assert(slotMatches(0x1101,extent.callable));assert(!slotMatches(0x1100,extent.callable));

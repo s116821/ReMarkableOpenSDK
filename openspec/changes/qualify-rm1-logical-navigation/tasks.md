@@ -88,3 +88,10 @@ At the optional CRT checkpoint, all nine native gates remained open.
 - [x] Verify one bounded Linux key pulse and refusal/uncertainty boundaries in host controls.
 - [x] Exercise Next and Previous on the existing two-page PDF with guarded fresh captures.
 - [ ] Review the demonstrated boundary before advertising any native support.
+
+## Optional CRT metadata on the 6.0.112 kit
+
+- [x] Reproduce the difference with the unchanged fixture recipe, compare the previous sample and inspect the owned Qt observation plugin.
+- [x] Bind the three optional imports and four sites to one explicit raw version index. Preserve the previous default, required version table and runtime zero checks.
+- [x] Cover opposite indices, mixed groups, hidden bits, missing evidence and nonzero words while keeping ordinary symbol checks independent.
+- [x] Verify both compiler outputs and the exact owned Qt artifact with the updated parser, compile the ARM source and obtain independent review.

@@ -216,11 +216,11 @@ native tasks, optional CRT/TLS/closure and actual runtime bindings remain open.
 
 Optional CRT source selection covers only _ITM_registerTMCloneTable GLOB_DAT,
 _ITM_deregisterTMCloneTable GLOB_DAT and __gmon_start__ GLOB_DAT/JUMP_SLOT.
-Separate no-provider records require exact weak/default undefined NOTYPE raw1
+Separate no-provider records require exact weak/default undefined NOTYPE
 value0/size0 and actual live zeros. Retained emitted-file initializers do not
 prove live zero, startup safety, loader behavior or any native qualification.
 
-Finite CRT local evidence: the matching compiler emits the exact three undefined
+The 5.8.203 kit emits the exact three undefined
 weak NOTYPE raw1 names and four sites. Host checks accept exact passive metadata
 and actual mapped zero words, refuse nonzero/provider-like words and the actual
 nonzero PLT file initializer copied to owned host storage. Eighty-eight controls
@@ -228,3 +228,19 @@ include actual symbol/type/visibility/version/value/size and relocation-table/
 original-word mutations, alongside missing/duplicate/unknown/domain checks.
 Sixteen profile controls cover count, names, forms and cross-domain collisions.
 Matching SDK admission compilation and fixture syntax pass; no ARM file is loaded.
+
+The 6.0.112 kit emitted raw index 0 for each of the same three imports. The
+owned Qt plugin used in the [offscreen rehearsal](../../../docs/rm1-qt-observation-fixture.md)
+also has that form. The earlier kit reproduced the prior consumer byte for
+byte from the unchanged sources. Both sets require a complete version table,
+one expected index for the group and a separate check of all four live words.
+This comparison covers file metadata only. It supplies no stock profile,
+resolved slot values or proof of safe startup.
+
+The revised parser at `a7fc5f5217baf388dcf1d5e6b2d31c1dfca7dc9c` matched
+each kit's generated consumer with the expected constant and rejected it
+with the opposite constant. On a first-generation tablet running 3.29.1.0,
+a bounded ARM reader checked the three imports and four file sites at
+index 0 in the previously rehearsed Qt file received on standard input.
+It did not load the plugin or inspect the editor. The temporary executable
+was removed. This supplies no live binding or service recovery evidence.

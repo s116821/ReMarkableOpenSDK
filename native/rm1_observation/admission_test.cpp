@@ -122,6 +122,43 @@ int main() {
         assert(!complete(p));crt[0]=saved;crtSites[0]=site;symbols[0]=symbol;self=own;
     }
     p.optionalCrtCount=2;assert(!complete(p));p.optionalCrtCount=3;
+    // Existing four-field initializers must still require the old encoding.
+    for(const auto &pin:crt)assert(pin.versionIndex==1);
+    const auto setCrtVersion=[&](std::uint16_t raw) {
+        for(auto &pin:crt)pin.versionIndex=raw;
+        for(auto &site:crtSites)site.versionIndex=raw;
+    };
+    for(const auto raw:{1u,0u}) {
+        setCrtVersion(raw);assert(complete(p));
+        for(auto &site:crtSites) {
+            site.versionIndex^=1;assert(!complete(p));site.versionIndex^=1;
+            site.versionIndex^=0x8000;assert(!complete(p));site.versionIndex^=0x8000;
+        }
+        for(auto &pin:crt) {
+            pin.versionIndex^=1;
+            assert(!optionalCrtShape(pin));
+            // The individual pin is coherent again, but the set is mixed.
+            for(auto &site:crtSites)if(site.dynsymIndex==pin.dynsymIndex)site.versionIndex^=1;
+            assert(optionalCrtShape(pin));assert(!complete(p));
+            setCrtVersion(raw);
+        }
+    }
+    for(const auto raw:{2u,0x8000u,0x8001u}) {
+        setCrtVersion(raw);
+        for(const auto &pin:crt)assert(!optionalCrtShape(pin));
+        assert(!complete(p));
+    }
+    // Explicit zero belongs only to optional imports, never providers or self.
+    setCrtVersion(0);assert(complete(p));
+    symbols[0].versionIndex=0;assert(!complete(p));symbols[0].versionIndex=2;
+    sites[0].versionIndex=0;assert(!complete(p));sites[0].versionIndex=2;
+    self.versionIndex=0;assert(!complete(p));
+    for(auto &site:selfSites)site.versionIndex=0;
+    assert(!complete(p));
+    self.versionIndex=1;assert(!complete(p));
+    for(auto &site:selfSites)site.versionIndex=1;
+    assert(complete(p));
     assert(reviewedProfile()==nullptr);
-    std::puts("PASS sealed admission traits and 49 incomplete-profile controls; no RM1 admission or target facts");
+    std::puts("PASS sealed admission traits and incomplete-profile controls; no RM1 admission or target facts");
+    std::puts("PASS optional CRT versions 1 and 0, mixed set and independent provider/self refusals");
 }
