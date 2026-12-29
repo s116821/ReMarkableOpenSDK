@@ -270,3 +270,23 @@ callable address evidence as ordinary functions.
 #### Scenario: An optional or unrelated reference has a similar name
 - **WHEN** a weak consumer, object, different provider, unreviewed version, non-call reference or unsupported relocation is presented as a weak function binding
 - **THEN** the verifier refuses that form without a null, unversioned or alternate-provider fallback.
+
+### Requirement: RM1 observation verifies Reader thread storage
+Before opening a historical endpoint, the RM1 adapter SHALL join the
+exact loaded artifact's seven local Reader TLS symbols to their original
+initial-exec relocation addends, protected live words, loader block and
+eight actual field addresses. It SHALL retain the admitted thread and
+storage identity. This check SHALL NOT alter Reader state or independently
+grant admission, navigation or write authority.
+
+#### Scenario: Reader storage is incomplete or preemptible
+- **WHEN** a field is missing, aliased, exported, assigned a different type or size, or the TLS template or relocation set differs from the reviewed form
+- **THEN** admission refuses even if the executable and Qt version match.
+
+#### Scenario: Addresses disagree with the loader
+- **WHEN** a relocation is writable, missing, duplicated or has an unexpected addend, or its live offset disagrees with the current thread, authenticated block or actual field
+- **THEN** no observation endpoint starts and no flag is modified.
+
+#### Scenario: A different thread uses a retained admission
+- **WHEN** process identity and activation still match but the calling thread or Reader storage has changed
+- **THEN** the admission is no longer current on that thread, without transferring a page guard or issuing an action.

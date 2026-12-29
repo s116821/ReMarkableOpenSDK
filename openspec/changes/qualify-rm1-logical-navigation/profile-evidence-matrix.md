@@ -273,3 +273,28 @@ The temporary files were removed and both stock invocations, reference pages,
 metadata and display were rechecked. This verifies only that program's
 bindings. The editor's lookup scope, final dependencies, TLS, startup
 safety, recovery, active view and display completion remain unqualified.
+
+## Reader thread storage on 3.29.1.0
+
+The 6.0.112 kit compiled the updated admission and bootstrap separately.
+The optimized objects retained the same 320 external names as the preceding
+research revision. The admission object references all seven local Reader
+guards. No bootstrap was linked. The profile selector remains null.
+
+On 29 December 2026 the RM1 ran an isolated measurement against a companion
+with the actual seven header-defined records. The companion SHA-256 was
+`ee5064f36b1355aaefa75dfe4b16fd8bf264dc8fd5cc40e19b59f7876dd6e39e`.
+The SDK parser read the same slots and addends before and after the trial.
+Both threads matched the seven protected words, their loader-reported blocks
+and all eight field addresses. Each rejected the other thread's retained
+identity. All sixteen single-field changes stayed local. Guard identity
+remained current through nested refusal and subsequent reset. Temporary
+files were removed and both stock service invocations, the two reference
+documents and the screen were unchanged.
+
+This exercises the shared ELF parser, loader observation, address match
+and identity comparison. The standalone program performs its own mapping
+checks. It does not execute the adapter constructor or issue an Admission.
+The three zero-size provider functions, final CRT and binding evidence,
+pre-main lifecycle, recovery and native view/render requirements remain
+open. The companion's layout is not a production profile.
