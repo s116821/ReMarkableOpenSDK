@@ -526,3 +526,53 @@ framebuffer helper. It checks the expected visual neighbor with fresh capture.
 This is a supervised stock-app trial; the versioned native Reader admission,
 ordinary `Platform::navigate`, active-page identity and panel settlement remain
 separate gates. The original 3.28.0.172 target needs its own device evidence.
+
+## Optimized startup and provider review on 6.0.112
+
+Keep one hidden, strong definition of the null profile selector, compiled
+separately without link-time optimization. Neither caller can see the result
+during compilation. Both must still consult that selector. The host build
+preflight must refuse before reading SDK inputs or creating an output. The
+target and all host consumers must link exactly the same selector.
+
+Measure the unlinked ARM objects for bootstrap, admission, generated Reader
+probe and the selector with the production optimization and visibility flags.
+Check the selector references and definition in the emitted symbol tables,
+and require the admission object to retain actual loader, mapping and version
+checks. Record input hashes and compare external names with default exports
+of the independently matched toolkit files. Preserve the difference between
+a strong consumer and a weak provider. A candidate is not proof of loader
+selection. No alternate selector, activation, linked bootstrap diagnostic or
+production profile is selected. This is separate from the earlier link-only
+wrapper measurement. Exact sites, TLS, startup safety and live scope still
+require separate evidence.
+
+### Strong callers of weak runtime functions
+
+On 6.0.112 the optimized objects retained 320 external names, compared with
+280 before separating the selector. Among the added calls are dlvsym,
+dl_iterate_phdr, dladdr and qVersion. Of 25 weak default export candidates
+in the matched kit, 24 have strong call references. The unwind personality
+has only R_ARM_NONE and stays outside this form. The previously exercised
+owned Qt plugin independently provides 11 versioned function jump slots
+from this group. Neither file comparison identifies the live editor's scope.
+
+Select only those 24 function names and their exact provider roles and
+version names. Require a positive-size, non-hidden default definition, a
+strong undefined function import, one zero-addend jump slot in the adapter
+and at most one corresponding main slot. Do not conflate the two version
+indices. Require unflagged version records and the corresponding runtime
+filename on the consumer. Refuse a duplicate name even at another version,
+an unselected main reference, a competing relocation on the same word,
+weak callers, other symbol kinds and other relocation forms.
+Keep exact provider-file, mapping, code and versioned address checks
+and compare the entire callable slot. This is independent of optional CRT
+nulls, artifact-self symbols and the ordinary global binding rules.
+
+A separate program may inspect a companion library's eager jump slots
+against the exact matched kit and the tablet's original runtime libraries.
+It has no editor integration, service operation, user input, network or
+document access. Its own file and loader calls are separate from the
+measured slots. It never dispatches through those slots or loads the
+observation adapter. Its own provider selection is evidence only for that
+executable. No artifact is installed.

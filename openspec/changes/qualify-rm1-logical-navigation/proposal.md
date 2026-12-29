@@ -75,3 +75,12 @@ has different raw symbol version indices. Pin the exact form for the entire
 optional group and compare it with the file. Preserve all other binding and
 startup requirements. No stock activation, installed profile or runtime
 capability is selected by this work.
+
+## Measure the complete optimized startup path
+
+The inline null profile lets the compiler discard the code that inspects the
+editor and runtime. Measure the real optimized observation sources without
+supplying a profile. Keep the fixed refusal in a separate hidden translation
+unit. Compare the surviving imports against the matching ARM kit before
+selecting any additional provider forms. This work does not activate the
+editor, install an adapter, or change the RM2 build.

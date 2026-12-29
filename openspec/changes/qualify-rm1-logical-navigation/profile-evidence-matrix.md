@@ -244,3 +244,32 @@ a bounded ARM reader checked the three imports and four file sites at
 index 0 in the previously rehearsed Qt file received on standard input.
 It did not load the plugin or inspect the editor. The temporary executable
 was removed. This supplies no live binding or service recovery evidence.
+
+## Optimized startup and runtime calls on 3.29.1.0
+
+With the 6.0.112 ARM hard-float kit at `-O2 -fno-lto`, separating the null
+selector restored the verifier and increased the set of external names from
+280 to 320. Both callers reference the hidden selector. It has one hidden
+definition. These are unlinked objects, including the generated Reader probe.
+Of 85 previously mapped files, 80 had matching public kit files. For 319
+names at least one default candidate was in the eight provider roles.
+`__dso_handle` requires final link evidence. `__aeabi_atexit` has two
+candidates. The zero-size exports `__aeabi_ldivmod`, `__aeabi_uldivmod`
+and `__cxa_end_cleanup` remain outside the function rule.
+
+The objects contain 96 ARM calls and one ARM jump to 24 weak default
+function definitions. Two `R_ARM_NONE` references to the unwind personality
+are excluded. A separately linked hard-float companion retained exactly 24
+strong, versioned jump slots with eager binding, read-only relocation storage,
+no entry point and no initializers. It contained no observation adapter.
+The companion SHA-256 was
+`edf99609a16859914a9a91bd3ae37c8e58936f6689ab6501ecae1193f84a5dae`.
+
+On the tablet, a separate program matched the 21 libc and three libstdc++
+definitions against kit-derived records, the loaded file identities, mapped
+code ranges, exact versioned addresses and all 24 read-only slot words.
+It never called through those slots. The fixed selector still returned null.
+The temporary files were removed and both stock invocations, reference pages,
+metadata and display were rechecked. This verifies only that program's
+bindings. The editor's lookup scope, final dependencies, TLS, startup
+safety, recovery, active view and display completion remain unqualified.

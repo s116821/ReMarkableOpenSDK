@@ -239,3 +239,34 @@ existing outcomes.
 
 - **WHEN** the fixture or current frame differs, buttons are already pressed, the endpoint differs, or a write or resulting destination cannot be confirmed
 - **THEN** the trial stops without another press or a navigation completion receipt.
+
+### Requirement: Optimized startup preserves inspectable RM1 dependencies
+The RM1 observation build SHALL keep one hidden, separately compiled, fixed
+null selector until a reviewed profile exists. Optimized startup and admission
+objects SHALL retain the calls that depend on profile selection. An offline
+inventory SHALL NOT issue admission or establish loaded provider identity.
+
+#### Scenario: Measure startup with no selected profile
+- **WHEN** an operator compiles the RM1 observation sources separately for inspection
+- **THEN** both optimized callers reference the hidden selector and the ARM verifier retains its provider and loader checks
+- **AND** no alternate profile, installable artifact or tablet action follows from this measurement.
+
+#### Scenario: Try to build without qualification
+- **WHEN** a production build or input check runs without the reviewed profile
+- **THEN** it refuses before sourcing the SDK environment or creating target output, even if the caller supplies its own manifest.
+
+### Requirement: Exact weak definitions for strongly imported RM1 functions
+The verifier SHALL distinguish a strong consumer from a weak runtime
+definition. The weak provider form SHALL be limited to the reviewed libc
+and C++ function names and versions observed in the 6.0.112 startup objects.
+It SHALL require the same exact file, code, identity, version and complete
+callable address evidence as ordinary functions.
+
+#### Scenario: A reviewed function has a weak provider definition
+- **WHEN** the adapter strongly imports a reviewed function through a versioned jump slot and the selected provider exports its matching weak definition
+- **THEN** admission requires one adapter jump slot and verifies any corresponding main jump slot against the same exact definition
+- **AND** a missing, duplicate, ambiguous, hidden, zero or differently resolved binding refuses.
+
+#### Scenario: An optional or unrelated reference has a similar name
+- **WHEN** a weak consumer, object, different provider, unreviewed version, non-call reference or unsupported relocation is presented as a weak function binding
+- **THEN** the verifier refuses that form without a null, unversioned or alternate-provider fallback.

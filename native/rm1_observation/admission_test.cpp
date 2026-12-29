@@ -3,7 +3,9 @@
 #include "profile.h"
 #include <cassert>
 #include <cstdio>
+#include <iterator>
 #include <type_traits>
+#include <utility>
 #ifdef NDEBUG
 #error Admission fixture assertions must remain enabled.
 #endif
@@ -13,6 +15,63 @@ static_assert(!std::is_default_constructible_v<Admission>);
 static_assert(!std::is_copy_constructible_v<Admission>);
 static_assert(!std::is_copy_assignable_v<Admission>);
 static_assert(!std::is_destructible_v<Admission>);
+
+void weakProviderProfiles(Profile p) {
+    // Keep all eight ordinary roles present, so a wrong role cannot fail just
+    // because a required provider disappeared. The three files use distinct indices.
+    std::array<SymbolPin,9> symbols{};
+    assert(p.symbolCount+1==symbols.size());
+    for(std::size_t i=0;i<p.symbolCount;++i)symbols[i]=p.symbols[i];
+    p.symbols=symbols.data();p.symbolCount=symbols.size();
+    BindingSite sites[]={{Consumer::Adapter,0x600,8,3,22},{Consumer::Main,0x600,9,4,22},
+                         {Consumer::Main,0x604,10,4,22}};
+    auto &pin=symbols.back();pin=symbols[0];pin.binding=2;pin.versionIndex=7;pin.sites=sites;
+    const auto accept=[&](ProviderRole role,const char *version,const char *name) {
+        pin.provider=role;pin.version=version;pin.name=name;
+        pin.siteCount=1;assert(complete(p));
+        pin.siteCount=2;assert(complete(p));
+    };
+    // Independently enumerate the selected 6.0.112 names and versions.
+    static_assert(std::size(weakFunctions)==24);
+    for(const auto *name:{"_Exit","bind","chmod","close","dl_iterate_phdr","ferror","fgets",
+                          "fopen64","geteuid","getpid","getppid","listen","open64","openat64",
+                          "pread64","socket","sysconf","unsetenv","write"})
+        accept(ProviderRole::Libc,"GLIBC_2.4",name);
+    for(const auto *name:{"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE10_M_disposeEv",
+                          "_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_assignERKS4_",
+                          "_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_createERjj"})
+        accept(ProviderRole::Cxx,"GLIBCXX_3.4.21",name);
+    accept(ProviderRole::Libc,"GLIBC_2.34","__getsockopt64");
+    accept(ProviderRole::Libc,"GLIBC_2.25","getrandom");
+    for(int fault=0;fault<19;++fault) {
+        const auto saved=pin;const auto first=sites[0];const auto second=sites[1];
+        if(fault==0)pin.provider=ProviderRole::Cxx;
+        if(fault==1)pin.version="GLIBC_2.4";
+        if(fault==2)pin.name="getrandom_extra";
+        if(fault==3){pin.provider=ProviderRole::Gcc;pin.name="__aeabi_unwind_cpp_pr1";pin.version="GCC_3.5";}
+        if(fault==4)pin.kind=SymbolKind::Object;
+        if(fault==5)pin.visibility=2;
+        if(fault==6)pin.versionIndex|=0x8000;
+        if(fault==7)pin.alignment=4;
+        if(fault==8)pin.writable=true;
+        if(fault==9)pin.size=0;
+        if(fault==10){pin.sites=sites+1;pin.siteCount=1;} // Main alone.
+        if(fault==11){sites[1].consumer=Consumer::Adapter;sites[1].offset+=4;}
+        if(fault==12)pin.siteCount=3; // Two distinct Main slots.
+        if(fault==13)sites[0].versionIndex|=0x8000;
+        if(fault==14)sites[1].relocation=21;
+        if(fault==15)sites[0].relocation=2;
+        if(fault==16)sites[0].addend=4;
+        if(fault==17)sites[0].offset=p.selfSymbols[0].sites[0].offset;
+        if(fault==18)sites[0].offset=p.optionalCrt[0].sites[0].offset;
+        assert(!complete(p));pin=saved;sites[0]=first;sites[1]=second;
+    }
+    // A global pin for a different version cannot alias the selected name in either order.
+    symbols[0].name=pin.name;assert(!complete(p));
+    std::swap(symbols[0],pin);assert(!complete(p));
+    std::puts("PASS 24 weak provider functions, exact versions and adapter/main slot constraints");
+}
+
 int main() {
     assert(reviewedProfile()==nullptr);
     const char *hash="1111111111111111111111111111111111111111111111111111111111111111";
@@ -158,6 +217,7 @@ int main() {
     self.versionIndex=1;assert(!complete(p));
     for(auto &site:selfSites)site.versionIndex=1;
     assert(complete(p));
+    weakProviderProfiles(p);
     assert(reviewedProfile()==nullptr);
     std::puts("PASS sealed admission traits and incomplete-profile controls; no RM1 admission or target facts");
     std::puts("PASS optional CRT versions 1 and 0, mixed set and independent provider/self refusals");
