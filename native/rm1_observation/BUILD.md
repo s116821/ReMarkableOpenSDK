@@ -1,9 +1,12 @@
 # RM1 historical observation source
 
 This is an unqualified source increment. No approved RM1 observation profile or
-native library/profile pair exists. `profile.h::reviewedProfile()` returns null;
-neither build environment, peer admission nor owned test tables can replace it.
-`sh native/rm1_observation/build.sh --check-inputs` exits78 before sourcing an SDK
+native library/profile pair exists. The hidden `reviewedProfile()` in `profile.cpp`
+returns null. Neither build environment, peer admission nor owned test tables
+can replace it. Both optimized callers retain a reference to this separately
+compiled definition with link-time optimization disabled. This keeps the
+dependencies visible even while the profile is absent.
+`sh native/rm1_observation/build.sh --check-inputs` exits 78 before sourcing an SDK
 or creating target output. It compiles only a small host preflight in an owned,
 automatically retired temporary directory. It does not install or activate code.
 
@@ -28,7 +31,7 @@ part of this source increment.
 
 ## Code and runtime boundary
 
-The RM1 build compiles only admission/bootstrap and the existing observation
+The RM1 build compiles only admission, bootstrap, the selector and the existing observation
 Epoch moc. It reuses the historical Reader/order/capture helpers unchanged, through
 the private shared dispatcher. It does not compile/link mutation executors,
 worker ownership, creation bridge, insertion hooks or Dobby. Required Qt/runtime
@@ -173,3 +176,20 @@ When checking fixture files from the 6.0.112 RM1 kit, set
 host test command. For 5.8.203 use `1` or leave the variable unset. This
 selects the expected value for the test only. No environment setting can
 select a native profile.
+
+## Strong calls to weak runtime functions
+
+The 6.0.112 startup objects reference 24 versioned functions whose matching
+runtime exports are weak. `profile.h` enumerates the exact names, versions
+and roles. Each import must be a strong, undefined, default-visible function
+with zero value and size. Require one adapter jump slot and at most one
+corresponding main slot, with no competing name or relocation at that word.
+Match the consumer's version requirement to its runtime filename and check
+the provider's own default version independently. Preserve the exact callable
+address, including ARM/Thumb state. This rule cannot accept a weak import,
+an optional null, a TLS reference or a function of unknown size.
+
+The no-argument host suite includes passive ELF32 table controls. The
+[evidence matrix](../../openspec/changes/qualify-rm1-logical-navigation/profile-evidence-matrix.md)
+separates optimized object inspection and live bindings in an isolated
+companion from the outstanding production and editor requirements.

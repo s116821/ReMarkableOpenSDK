@@ -417,6 +417,147 @@ void savedLibcControls(const char *path) {
     }
     std::puts("PASS passive saved libc: exact versioned Thumb definitions; never loaded");
 }
+// Passive table images for the no-argument host suite. Offsets double as
+// virtual addresses in a single load. No code is generated or mapped.
+struct WeakImage {
+    Elf32_Ehdr header{};
+    Elf32_Phdr ph[2]{};
+    Elf32_Shdr sh[6]{};
+    Elf32_Dyn dynamic[12]{};
+    char strings[34]="\0getpid\0GLIBC_2.4\0libc.so.6\0other";
+    Elf32_Sym symbols[3]{};
+    Elf32_Half versions[3]{0,0,1};
+    Elf32_Verdef def{VER_DEF_CURRENT,0,7,1,0,sizeof(Elf32_Verdef),0};
+    Elf32_Verdaux exported{8,0};
+    Elf32_Verneed need{VER_NEED_CURRENT,1,18,sizeof(Elf32_Verneed),0};
+    Elf32_Vernaux imported{0,0,3,8,0};
+    Elf32_Rel call{},other{};
+    Elf32_Word word=0;
+
+    explicit WeakImage(bool provider) {
+        std::memcpy(header.e_ident,ELFMAG,SELFMAG);
+        header.e_ident[EI_CLASS]=ELFCLASS32;header.e_ident[EI_DATA]=ELFDATA2LSB;
+        header.e_ident[EI_VERSION]=header.e_version=EV_CURRENT;header.e_flags=0x05000400;
+        header.e_type=ET_DYN;header.e_machine=EM_ARM;header.e_ehsize=sizeof header;
+        header.e_phoff=offsetof(WeakImage,ph);header.e_phentsize=sizeof ph[0];header.e_phnum=2;
+        header.e_shoff=offsetof(WeakImage,sh);header.e_shentsize=sizeof sh[0];header.e_shnum=6;
+        ph[0]={PT_LOAD,0,0,0,sizeof *this,sizeof *this,PF_R,4};
+        constexpr auto dyn=offsetof(WeakImage,dynamic);
+        ph[1]={PT_DYNAMIC,dyn,dyn,0,sizeof dynamic,sizeof dynamic,PF_R,4};
+        const auto section=[&](unsigned i,Elf32_Word type,Elf32_Off at,Elf32_Word size,
+                               Elf32_Word link=0,Elf32_Word stride=0) {
+            sh[i]={0,type,SHF_ALLOC,at,at,size,link,0,1,stride};
+        };
+        section(1,SHT_STRTAB,offsetof(WeakImage,strings),sizeof strings);
+        section(2,SHT_DYNSYM,offsetof(WeakImage,symbols),sizeof symbols,1,sizeof symbols[0]);
+        section(3,SHT_GNU_versym,offsetof(WeakImage,versions),sizeof versions,2,sizeof versions[0]);
+        unsigned n=0;
+        const auto tag=[&](Elf32_Sword key,Elf32_Word value){dynamic[n++]={key,{value}};};
+        tag(DT_STRTAB,sh[1].sh_addr);tag(DT_STRSZ,sh[1].sh_size);
+        tag(DT_SYMTAB,sh[2].sh_addr);tag(DT_SYMENT,sizeof symbols[0]);tag(DT_VERSYM,sh[3].sh_addr);
+        symbols[2].st_name=28; // Spare name for a duplicate with a different version.
+        if(provider) {
+            section(4,SHT_GNU_verdef,offsetof(WeakImage,def),sizeof def+sizeof exported,1);
+            section(5,SHT_PROGBITS,offsetof(WeakImage,word),sizeof word);
+            symbols[1]={1,sh[5].sh_addr,4,ELF32_ST_INFO(STB_WEAK,STT_FUNC),STV_DEFAULT,5};
+            versions[1]=7;tag(DT_SONAME,18);tag(DT_VERDEF,sh[4].sh_addr);tag(DT_VERDEFNUM,1);
+        } else {
+            section(4,SHT_GNU_verneed,offsetof(WeakImage,need),sizeof need+sizeof imported,1);
+            section(5,SHT_REL,offsetof(WeakImage,call),sizeof call,2,sizeof call);
+            symbols[1]={1,0,0,ELF32_ST_INFO(STB_GLOBAL,STT_FUNC),STV_DEFAULT,SHN_UNDEF};
+            versions[1]=3;tag(DT_NEEDED,18);tag(DT_VERNEED,sh[4].sh_addr);tag(DT_VERNEEDNUM,1);
+            call={offsetof(WeakImage,word),ELF32_R_INFO(1,R_ARM_JUMP_SLOT)};
+            tag(DT_JMPREL,sh[5].sh_addr);tag(DT_PLTRELSZ,sizeof call);tag(DT_PLTREL,DT_REL);
+        }
+        sh[4].sh_info=1;
+    }
+    BindingImage image()const {
+        Bytes bytes(sizeof *this);write(bytes,0,*this);return BindingImage(std::move(bytes));
+    }
+};
+void weakProviderTables() {
+    const WeakImage provider(true),consumer(false);
+    const BindingSite site{Consumer::Adapter,offsetof(WeakImage,word),1,3,R_ARM_JUMP_SLOT};
+    SymbolPin pin;pin.name="getpid";pin.version="GLIBC_2.4";pin.provider=ProviderRole::Libc;
+    pin.binding=STB_WEAK;pin.value=offsetof(WeakImage,word);pin.size=4;
+    pin.dynsymIndex=1;pin.versionIndex=7;pin.sites=&site;pin.siteCount=1;
+    provider.image().definition(pin);consumer.image().sites(pin,Consumer::Adapter);
+    for(int fault=0;fault<8;++fault) {
+        auto bad=provider;
+        if(fault==0)bad.symbols[1].st_info=ELF32_ST_INFO(STB_GLOBAL,STT_FUNC);
+        if(fault==1)bad.symbols[1].st_size=0;
+        if(fault==2)bad.versions[1]|=0x8000;
+        if(fault==3)bad.exported.vda_name=28;
+        if(fault==4)bad.symbols[2]=bad.symbols[1];
+        if(fault==5)bad.symbols[1].st_shndx=SHN_UNDEF;
+        if(fault==6)bad.def.vd_ndx|=0x8000;
+        if(fault==7)bad.def.vd_flags=VER_FLG_WEAK;
+        const auto image=bad.image();refuses([&]{image.definition(pin);});
+    }
+    for(int fault=0;fault<17;++fault) {
+        auto bad=consumer;auto &s=bad.symbols[1];
+        if(fault==0)s.st_info=ELF32_ST_INFO(STB_WEAK,STT_FUNC);
+        if(fault==1)s.st_info=ELF32_ST_INFO(STB_GLOBAL,STT_NOTYPE);
+        if(fault==2)s.st_value=4;
+        if(fault==3)s.st_size=4;
+        if(fault==4)s.st_shndx=5;
+        if(fault==5)s.st_other=STV_HIDDEN;
+        if(fault==6)bad.versions[1]|=0x8000;
+        if(fault==7)bad.imported.vna_name=28;
+        if(fault==8)bad.need.vn_file=28;
+        if(fault==9)bad.symbols[2]=s;
+        if(fault==10)bad.call.r_info=ELF32_R_INFO(1,R_ARM_GLOB_DAT);
+        if(fault==11)bad.call.r_offset+=4;
+        if(fault==12)bad.imported.vna_other|=0x8000;
+        if(fault==13)bad.imported.vna_flags=VER_FLG_WEAK;
+        if(fault==14)s.st_info=ELF32_ST_INFO(STB_GLOBAL,STT_OBJECT);
+        if(fault>=15) {
+            bad.sh[5].sh_size+=sizeof bad.other;
+            for(auto &d:bad.dynamic)if(d.d_tag==DT_PLTRELSZ)d.d_un.d_val=bad.sh[5].sh_size;
+            bad.other={site.offset,ELF32_R_INFO(fault==15?2u:0u,R_ARM_JUMP_SLOT)};
+        }
+        const auto image=bad.image();refuses([&]{image.sites(pin,Consumer::Adapter);});
+    }
+    // No main slot was selected. Even an unreferenced occurrence must fail.
+    auto executable=consumer;executable.header.e_type=ET_EXEC;
+    executable.symbols[1].st_name=28;executable.symbols[2]={};
+    executable.image().sites(pin,Consumer::Main);
+    executable.symbols[2]=consumer.symbols[1];
+    const auto extra=executable.image();refuses([&]{extra.sites(pin,Consumer::Main);});
+    BindingSite pair[]{site,site};pair[1].consumer=Consumer::Main;
+    pin.sites=pair;pin.siteCount=2;
+    executable=consumer;executable.header.e_type=ET_EXEC;
+    executable.image().sites(pin,Consumer::Main);
+    std::puts("PASS synthetic weak provider and strong consumer ELF tables, 26 refusals");
+}
+void weakProviderWords() {
+    SymbolPin pin;pin.name="getpid";pin.provider=ProviderRole::Libc;pin.version="GLIBC_2.4";
+    pin.binding=STB_WEAK;pin.versionIndex=7;pin.dynsymIndex=11;pin.size=16;
+    const BindingSite slots[]={{Consumer::Adapter,0x20,4,3,R_ARM_JUMP_SLOT},
+                               {Consumer::Main,0x30,5,9,R_ARM_JUMP_SLOT}};
+    pin.sites=slots;pin.siteCount=2;
+    for(const auto &site:slots) {
+        std::uint32_t word=0;
+        for(const auto value:{0x100u,0x101u}) {
+            pin.value=value;
+            assert(relocationWord(0x1000,pin,site,word)&&word==0x1000+value);
+            assert(slotMatches(word,word)&&!slotMatches(0,word)&&!optionalCrtWordMatches(word));
+            assert(!slotMatches(word^1u,word)&&!slotMatches(word+0x1000,word));
+        }
+        for(const auto type:{R_ARM_NONE,R_ARM_ABS32,R_ARM_COPY,R_ARM_GLOB_DAT}) {
+            auto bad=site;bad.relocation=type;assert(!relocationWord(0x1000,pin,bad,word));
+        }
+        auto bad=site;bad.addend=4;assert(!relocationWord(0x1000,pin,bad,word));
+        for(const auto raw:{0u,1u,0x8003u}) {
+            bad=site;bad.versionIndex=raw;assert(!relocationWord(0x1000,pin,bad,word));
+        }
+        auto wrong=pin;wrong.version="GLIBC_2.25";assert(!relocationWord(0x1000,wrong,site,word));
+        wrong=pin;wrong.provider=ProviderRole::Cxx;assert(!relocationWord(0x1000,wrong,site,word));
+        wrong=pin;wrong.value=0xfffffff9;assert(!relocationWord(0,wrong,site,word));
+        wrong=pin;wrong.name="__gmon_start__";assert(!relocationWord(0x1000,wrong,site,word));
+    }
+    std::puts("PASS weak provider jump slots, exact callable state and unsupported-form refusals");
+}
 void addressControls() {
     assert(optionalCrtWordMatches(0));
     for(const auto word:{1u,0x1001u,UINT32_MAX})assert(!optionalCrtWordMatches(word));
@@ -508,7 +649,7 @@ void mappedControls() {
     std::puts("PASS real owned low mappings: file/last-page/anonymous zero-fill and RELRO data; 10 mismatch refusals");
 }
 int main(int argc,char **argv) {
-    assert(reviewedProfile()==nullptr);addressControls();mappedControls();
+    assert(reviewedProfile()==nullptr);addressControls();weakProviderTables();weakProviderWords();mappedControls();
     if(argc>=4&&argc<=6)emittedControls(argv+1);else {assert(argc==1);std::puts("NOTE emitted ARM-file controls require the three explicitly generated fixture paths");}
     if(argc>=5)diagnosticControls(argv[4]);
     if(argc==6)savedLibcControls(argv[5]);

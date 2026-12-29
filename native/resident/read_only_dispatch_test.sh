@@ -12,13 +12,24 @@ else
 fi
 pkg-config --print-errors --exists Qt6Core Qt6Gui Qt6Network Qt6Qml Qt6Quick
 test -x "$moc"
-${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -fPIC -pthread -fsyntax-only \
-    "$root/../rm1_observation/bootstrap.cpp" \
-    $(pkg-config --cflags Qt6Core Qt6Gui Qt6Network Qt6Qml Qt6Quick)
 mkdir "$out"
+# An inline null selector used to erase startup dependencies under optimization.
+# Inspect the actual callers. Never link the bootstrap constructor into a test.
+for unit in bootstrap admission profile; do
+    ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -O2 -fno-lto -fPIC -pthread \
+        $(pkg-config --cflags Qt6Core Qt6Gui Qt6Network Qt6Qml Qt6Quick) \
+        -c "$root/../rm1_observation/$unit.cpp" -o "$out/$unit.o"
+    ${READELF:-readelf} -W -C -s "$out/$unit.o" > "$out/$unit.symbols"
+    case "$unit" in
+        profile) section='[0-9]+' ;;
+        *) section=UND ;;
+    esac
+    grep -E "GLOBAL +HIDDEN +$section +remarkable::rm1_observation::detail::reviewedProfile\\(\\)$" "$out/$unit.symbols"
+done
+echo "PASS optimized RM1 bootstrap and verifier retain the hidden profile selector"
 "$moc" "$root/../rm2_3_28_0_172/reader_selected_view_probe.h" -o "$out/moc_reader_selected_view_probe.cpp"
 ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -O1 -g -fPIC -pthread \
-    "$root/read_only_dispatch_test.cpp" "$root/../rm1_observation/admission.cpp" \
+    "$root/read_only_dispatch_test.cpp" "$out/admission.o" "$out/profile.o" \
     "$out/moc_reader_selected_view_probe.cpp" \
     $(pkg-config --cflags --libs Qt6Core Qt6Gui Qt6Network Qt6Qml Qt6Quick) -ldl \
     -o "$out/read-only-dispatch-test"

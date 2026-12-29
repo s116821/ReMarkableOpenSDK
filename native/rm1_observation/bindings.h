@@ -74,7 +74,12 @@ class BindingImage {
         bindingNeed(i<sections_[dynsym_].sh_size/sizeof(Elf32_Sym));
         return entry<Elf32_Half>(sections_[versym_],i*sizeof(Elf32_Half));
     }
-    std::string versionName(std::uint16_t raw,bool definition)const {
+    static const char *weakProviderFile(const SymbolPin &pin) {
+        if(pin.binding!=STB_WEAK)return nullptr;
+        bindingNeed(providerBinding(pin));
+        return pin.provider==ProviderRole::Libc?"libc.so.6":"libstdc++.so.6";
+    }
+    std::string versionName(std::uint16_t raw,bool definition,const char *weakProvider=nullptr)const {
         const auto wanted=raw&0x7fff;bindingNeed(wanted>=2);std::string found;unsigned matches=0;
         for(const auto &s:sections_)if(s.sh_type==(definition?SHT_GNU_verdef:SHT_GNU_verneed)) {
             bindingNeed(s.sh_link==sections_[dynsym_].sh_link&&s.sh_info&&s.sh_info<=4096);
@@ -87,17 +92,24 @@ class BindingImage {
                     sectionRange(s,at,d.vd_aux);std::size_t aux=at+d.vd_aux;
                     for(unsigned n=0;n<d.vd_cnt;++n) {
                         const auto a=entry<Elf32_Verdaux>(s,aux);const auto name=string(s.sh_link,a.vda_name);
-                        if(n==0&&(d.vd_ndx&0x7fff)==wanted){found=name;++matches;}
+                        if(n==0&&(d.vd_ndx&0x7fff)==wanted){
+                            if(weakProvider)bindingNeed(d.vd_ndx==raw&&!d.vd_flags);
+                            found=name;++matches;
+                        }
                         if(n+1<d.vd_cnt){bindingNeed(a.vda_next>=sizeof a);sectionRange(s,aux,a.vda_next);aux+=a.vda_next;}
                         else bindingNeed(a.vda_next==0);
                     }next=d.vd_next;
                 }else {
                     const auto d=entry<Elf32_Verneed>(s,at);
                     bindingNeed(d.vn_version==VER_NEED_CURRENT&&d.vn_cnt&&d.vn_cnt<=256&&d.vn_aux>=sizeof d);
-                    bindingNeed(!string(s.sh_link,d.vn_file).empty());sectionRange(s,at,d.vn_aux);std::size_t aux=at+d.vn_aux;
+                    const auto file=string(s.sh_link,d.vn_file);
+                    bindingNeed(!file.empty());sectionRange(s,at,d.vn_aux);std::size_t aux=at+d.vn_aux;
                     for(unsigned n=0;n<d.vn_cnt;++n) {
                         const auto a=entry<Elf32_Vernaux>(s,aux);const auto name=string(s.sh_link,a.vna_name);
-                        if((a.vna_other&0x7fff)==wanted){found=name;++matches;}
+                        if((a.vna_other&0x7fff)==wanted){
+                            if(weakProvider)bindingNeed(file==weakProvider&&a.vna_other==raw&&!a.vna_flags);
+                            found=name;++matches;
+                        }
                         if(n+1<d.vn_cnt){bindingNeed(a.vna_next>=sizeof a);sectionRange(s,aux,a.vna_next);aux+=a.vna_next;}
                         else bindingNeed(a.vna_next==0);
                     }next=d.vn_next;
@@ -218,12 +230,14 @@ public:
     void definition(const SymbolPin &pin)const {
         bindingNeed(header_.e_type==ET_DYN);const auto s=symbol(pin.dynsymIndex);
         bindingNeed(string(sections_[dynsym_].sh_link,s.st_name)==pin.name&&s.st_shndx>SHN_UNDEF&&s.st_shndx<sections_.size()&&
-            ELF32_ST_TYPE(s.st_info)==std::uint8_t(pin.kind)&&ELF32_ST_BIND(s.st_info)==pin.binding&&pin.binding==STB_GLOBAL&&
+            ELF32_ST_TYPE(s.st_info)==std::uint8_t(pin.kind)&&ELF32_ST_BIND(s.st_info)==pin.binding&&providerBinding(pin)&&
             s.st_other==pin.visibility&&pin.visibility==STV_DEFAULT&&s.st_value==pin.value&&s.st_size==pin.size&&pin.size&&
-            versionIndex(pin.dynsymIndex)==pin.versionIndex&&versionName(pin.versionIndex,true)==pin.version);
+            versionIndex(pin.dynsymIndex)==pin.versionIndex&&
+            versionName(pin.versionIndex,true,weakProviderFile(pin))==pin.version);
         unsigned matches=0;
         for(std::size_t i=0;i<sections_[dynsym_].sh_size/sizeof(Elf32_Sym);++i)
-            if(string(sections_[dynsym_].sh_link,symbol(i).st_name)==pin.name&&versionIndex(i)==pin.versionIndex)++matches;
+            if(string(sections_[dynsym_].sh_link,symbol(i).st_name)==pin.name&&
+               (pin.binding==STB_WEAK||versionIndex(i)==pin.versionIndex))++matches;
         bindingNeed(matches==1);
     }
     void definition(const ArtifactSelfPin &pin)const {
@@ -285,10 +299,26 @@ public:
     }
     void sites(const SymbolPin &pin,Consumer consumer)const {
         bindingNeed(pin.sites&&pin.siteCount);
+        const auto *requiredFile=weakProviderFile(pin);
+        std::uint32_t weakOffset=0;
+        if(requiredFile) {
+            // Count even unreferenced names. A second entry, or an unpinned
+            // occurrence in main, cannot be justified by a matching PLT slot.
+            unsigned names=0,expected=0;
+            for(std::size_t i=0;i<pin.siteCount;++i)if(pin.sites[i].consumer==consumer){
+                weakOffset=pin.sites[i].offset;++expected;
+            }
+            for(std::size_t i=0;i<sections_[dynsym_].sh_size/sizeof(Elf32_Sym);++i)
+                if(string(sections_[dynsym_].sh_link,symbol(i).st_name)==pin.name)++names;
+            bindingNeed(names==expected&&expected<=1);
+        }
         std::vector<bool> seen(pin.siteCount,false);
         relocations([&](const Elf32_Rel &r,std::size_t i,const std::string &name){
+            if(weakOffset&&r.r_offset==weakOffset)bindingNeed(name==pin.name);
             if(name!=pin.name)return;
             const auto sym=symbol(i);const auto type=ELF32_R_TYPE(r.r_info);
+            if(pin.binding==STB_WEAK)
+                bindingNeed(ELF32_ST_TYPE(sym.st_info)==STT_FUNC&&!sym.st_value&&!sym.st_size);
             bindingNeed((type==R_ARM_ABS32||type==R_ARM_GLOB_DAT||type==R_ARM_JUMP_SLOT)&&
                 r.r_offset&&r.r_offset%4==0&&
                 sym.st_shndx==SHN_UNDEF&&ELF32_ST_BIND(sym.st_info)==STB_GLOBAL&&sym.st_other==STV_DEFAULT&&
@@ -299,7 +329,7 @@ public:
             }
             bindingNeed(match<pin.siteCount&&!seen[match]);const auto &expected=pin.sites[match];
             bindingNeed(bindingForm(pin,expected)&&expected.relocation==type&&expected.dynsymIndex==i&&expected.versionIndex==versionIndex(i)&&
-                versionName(expected.versionIndex,false)==pin.version);
+                versionName(expected.versionIndex,false,requiredFile)==pin.version);
             // REL JUMP_SLOT has implicit addend zero even though its initial word is a PLT stub.
             if(type!=R_ARM_JUMP_SLOT)bindingNeed(fileWord(r.r_offset)==expected.addend);
             else (void)fileWord(r.r_offset); // PLT initializer is not an ABS32 addend.

@@ -19,18 +19,21 @@ class Contract(unittest.TestCase):
     def test_profile_policy_and_seal(self):
         with tempfile.TemporaryDirectory(prefix='rm1-policy-') as work:
             exe=Path(work)/'policy'
-            built=self.run_command([os.environ.get('RSDK_HOST_CXX','c++'),'-std=c++17','-Wall','-Wextra','-Werror',str(ROOT/'admission_test.cpp'),'-o',str(exe)])
+            built=self.run_command([os.environ.get('RSDK_HOST_CXX','c++'),'-std=c++17','-Wall','-Wextra','-Werror',
+                                    str(ROOT/'admission_test.cpp'),str(ROOT/'profile.cpp'),'-o',str(exe)])
             self.assertEqual(built.returncode,0,built.stderr)
             ran=self.run_command([str(exe)])
             self.assertEqual(ran.returncode,0,ran.stderr)
             self.assertIn('no RM1 admission',ran.stdout)
             self.assertIn('PASS optional CRT versions 1 and 0',ran.stdout)
+            self.assertIn('PASS 24 weak provider functions',ran.stdout)
 
     @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux ELF/mmap mechanics')
     def test_typed_binding_mechanics(self):
         with tempfile.TemporaryDirectory(prefix='rm1-bindings-') as work:
             exe=Path(work)/'bindings'
-            built=self.run_command([os.environ.get('RSDK_HOST_CXX','c++'),'-std=c++17','-Wall','-Wextra','-Werror',str(ROOT/'bindings_test.cpp'),'-o',str(exe)])
+            built=self.run_command([os.environ.get('RSDK_HOST_CXX','c++'),'-std=c++17','-Wall','-Wextra','-Werror',
+                                    str(ROOT/'bindings_test.cpp'),str(ROOT/'profile.cpp'),'-o',str(exe)])
             self.assertEqual(built.returncode,0,built.stderr)
             args=[str(exe)]
             raw=os.environ.get('RSDK_BINDING_CRT_VERSYM','1')
@@ -47,6 +50,8 @@ class Contract(unittest.TestCase):
             ran=self.run_command(args)
             self.assertEqual(ran.returncode,0,ran.stderr)
             print(ran.stdout,end='')
+            self.assertIn('PASS weak provider jump slots',ran.stdout)
+            self.assertIn('PASS synthetic weak provider and strong consumer ELF tables, 26 refusals',ran.stdout)
             if len(args)>1:
                 for group in ('emitted ABS32/provider', f'emitted OptionalCrtNull: raw versym {raw},',
                               'PT_DYNAMIC file/virtual/load', 'emitted ARM/Thumb/OBJECT'):

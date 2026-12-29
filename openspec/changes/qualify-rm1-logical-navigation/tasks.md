@@ -95,3 +95,15 @@ At the optional CRT checkpoint, all nine native gates remained open.
 - [x] Bind the three optional imports and four sites to one explicit raw version index. Preserve the previous default, required version table and runtime zero checks.
 - [x] Cover opposite indices, mixed groups, hidden bits, missing evidence and nonzero words while keeping ordinary symbol checks independent.
 - [x] Verify both compiler outputs and the exact owned Qt artifact with the updated parser, compile the ARM source and obtain independent review.
+
+## Retain optimized RM1 startup checks for provider review
+
+- [x] Isolate the fixed null profile selector and update every build consumer.
+- [x] Verify retention of calls from both optimized objects and refusal before SDK setup.
+- [x] Compare ARM imports from the real startup sources with byte-matched kit providers and reconcile incompatible declarations.
+- [ ] Validate the change, obtain independent review and verify the research integration. Keep native qualification open.
+
+### Resolve the observed weak function declarations
+- [x] Restrict weak definitions to the 24 observed name, version and provider combinations with exact strong call sites.
+- [x] Cover altered roles, versions, bindings, site forms and ambiguous references while retaining existing refusal checks.
+- [x] Compare against the actual RM1 runtime in an isolated, non-installing program and record its limits.

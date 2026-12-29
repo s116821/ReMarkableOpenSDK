@@ -4,7 +4,8 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 scratch=$(mktemp -d)
 trap 'rm -f "$scratch/profile-check"; rmdir "$scratch"' EXIT HUP INT TERM
-${RSDK_HOST_CXX:-c++} -std=c++17 -Wall -Wextra -Werror "$root/profile_check.cpp" -o "$scratch/profile-check"
+${RSDK_HOST_CXX:-c++} -std=c++17 -Wall -Wextra -Werror -fno-lto \
+    "$root/profile_check.cpp" "$root/profile.cpp" -o "$scratch/profile-check"
 checked=$("$scratch/profile-check") || exit "$?"
 profile_hash=$(printf '%s\n' "$checked" | sed -n '1p')
 qt_version=$(printf '%s\n' "$checked" | sed -n '2p')
@@ -25,7 +26,7 @@ mkdir "$out"
 "$OECORE_NATIVE_SYSROOT/usr/libexec/moc" "$root/../rm2_3_28_0_172/reader_selected_view_probe.h" -o "$out/moc_reader_selected_view_probe.cpp"
 $CXX -std=c++17 -marm -Wall -Wextra -Werror -O2 -fPIC -fexceptions -frtti \
     -fno-lto -fno-gnu-unique -fvisibility=hidden -ftls-model=initial-exec \
-    "$root/bootstrap.cpp" "$root/admission.cpp" "$out/moc_reader_selected_view_probe.cpp" \
+    "$root/bootstrap.cpp" "$root/admission.cpp" "$root/profile.cpp" "$out/moc_reader_selected_view_probe.cpp" \
     $(pkg-config --cflags --libs Qt6Core Qt6Gui Qt6Network Qt6Qml Qt6Quick) -ldl -pthread \
     -shared -Wl,-z,now,-z,relro,-z,nodelete,--no-undefined \
     -o "$out/libremarkable-rm1-observation.so"
