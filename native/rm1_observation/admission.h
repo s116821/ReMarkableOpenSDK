@@ -1,4 +1,5 @@
 #pragma once
+#include "reader_tls.h"
 #include <cstdint>
 #include <sys/types.h>
 
@@ -11,8 +12,9 @@ class Admission final {
     const resident::Activation *activation_;
     pid_t process_;
     std::uint64_t start_;
-    Admission(const resident::Activation *a,pid_t p,std::uint64_t start)
-        :activation_(a),process_(p),start_(start) {}
+    detail::ReaderThread thread_;
+    Admission(const resident::Activation *a,pid_t p,std::uint64_t start,detail::ReaderThread thread)
+        :activation_(a),process_(p),start_(start),thread_(thread) {}
     ~Admission()=default; // Explicitly process-resident, like the Activation.
     friend const Admission *admitBeforeMain(const resident::Activation &) noexcept;
 public:

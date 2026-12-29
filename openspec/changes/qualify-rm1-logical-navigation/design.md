@@ -576,3 +576,38 @@ document access. Its own file and loader calls are separate from the
 measured slots. It never dispatches through those slots or loads the
 observation adapter. Its own provider selection is evidence only for that
 executable. No artifact is installed.
+
+### RM1 Reader thread storage at startup
+
+Select a mandatory, private check on the authenticated RM1 adapter itself.
+The earlier two-thread companion on 3.29.1.0 showed seven local initial-exec
+records occupying eight bytes. Its two simultaneous loader blocks, thread
+pointers, addresses and resolved offsets agreed. This is the basis for a
+finite format, never a substitute for checking the final artifact. The role
+order below is independent of the linker's allocation order.
+
+* Derive the layout from the exact unstripped adapter file that passed the
+  existing digest, loaded program header and executable byte comparisons.
+  Require one read-only PT_TLS header and a matching writable, allocated
+  zero-initialized TLS section of eight bytes and alignment four. The
+  TLS template has no file bytes, even if the following data section
+  shares its file position. Require static TLS and eager binding.
+* Accept only the six named one-byte capture, identity and order flags
+  and the two-byte selected-view entry. Require unique local, unexported
+  definitions in that section and complete, non-overlapping coverage.
+  Zero-length ARM data markers and the module base are not state.
+* Join each definition's block offset to exactly one original addend in
+  a local, symbol-free R_ARM_TLS_TPOFF32 ordinary REL relocation.
+  Require distinct, aligned, file-backed data words in the read-only
+  relocation region. Refuse other TLS forms and competing writes.
+* During admission, require a nonzero loader module ID and current block,
+  exact mapped storage and matching direct addresses for all eight fields.
+  Compare the actual read-only slots against distances from this thread's
+  pointer. Recheck the original thread and block when using the admission.
+  Do not clear, dereference or change guard fields to prove identity.
+
+No offset from a companion is a production pin. This additional check
+cannot issue an Admission by itself. Missing evidence still refuses.
+The CRT self-handle, zero-size function definitions, final provider closure,
+pre-main lifecycle, service recovery and native navigation require separate
+work. Leave the selector null and all RM2 checks unchanged.

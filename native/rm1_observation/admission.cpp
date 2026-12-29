@@ -6,6 +6,12 @@
 #include "admission.h"
 #include "profile.h"
 #include "bindings.h"
+#if defined(__arm__) && !defined(__thumb__) && defined(__ARM_PCS_VFP) && __BYTE_ORDER__==__ORDER_LITTLE_ENDIAN__
+#include "reader_tls_live.h"
+#include "../rm2_3_28_0_172/capture_gate.h"
+#include "../rm2_3_28_0_172/reader_identity_capture.h"
+#include "../rm2_3_28_0_172/reader_insertion_post_order.h"
+#endif
 #include "../resident/activation.h"
 #include "../resident/loaded_artifact.h"
 #include <QCoreApplication>
@@ -212,7 +218,7 @@ template<class Pin>std::uint32_t exactDefinition(const File &file,const Module &
 }
 
 void ownDynamicFlags(const Module &module,const std::vector<Map> &all) {
-    bool now=false,nodelete=false,terminated=false;
+    bool now=false,nodelete=false,staticTls=false,terminated=false;
     for(const auto &p:module.ph)if(p.p_type==PT_DYNAMIC) {
         need(!terminated&&p.p_memsz&&p.p_memsz%sizeof(Elf32_Dyn)==0&&p.p_memsz<=65536);
         std::uintptr_t at=0;need(add(module.base,p.p_vaddr,at)&&cover(all,at,p.p_memsz,false));
@@ -221,10 +227,39 @@ void ownDynamicFlags(const Module &module,const std::vector<Map> &all) {
             if(d[i].d_tag==DT_NULL){terminated=true;break;}
             now=now||d[i].d_tag==DT_BIND_NOW||(d[i].d_tag==DT_FLAGS&&(d[i].d_un.d_val&DF_BIND_NOW))||
                 (d[i].d_tag==DT_FLAGS_1&&(d[i].d_un.d_val&DF_1_NOW));
+            staticTls=staticTls||(d[i].d_tag==DT_FLAGS&&(d[i].d_un.d_val&DF_STATIC_TLS));
             nodelete=nodelete||(d[i].d_tag==DT_FLAGS_1&&(d[i].d_un.d_val&DF_1_NODELETE));
         }
     }
-    need(terminated&&now&&nodelete);
+    need(terminated&&now&&nodelete&&staticTls);
+}
+detail::ReaderFields guardAddresses() noexcept {
+    namespace cap=remarkable::rm2_3_28_0_172::capture_detail;
+    namespace selected=reader_selected::detail;
+    namespace identity=reader_identity_capture::detail;
+    namespace order=reader_insertion_post_order::detail;
+    static_assert(sizeof(bool)==1&&sizeof(selected::Entry)==2);
+    auto address=[](bool *p){return reinterpret_cast<std::uint32_t>(p);};
+    return {address(&cap::running),address(&cap::reentered),
+            address(&selected::entry.busy),address(&selected::entry.reentered),
+            address(&identity::running),address(&identity::reentered),
+            address(&order::reading),address(&order::reentered)};
+}
+detail::ReaderThread verifyReaderStorage(const File &file,const Module &module,const std::vector<Map> &all) {
+    const auto layout=file.bindings().readerTls();
+    detail::ReaderTlsWords words{};
+    for(std::size_t i=0;i<words.size();++i) {
+        std::uintptr_t at=0;
+        need(add(module.base,layout.places[i],at)&&fileRange(file,module,all,at,4));
+        const auto *m=cover(all,at,4,false);
+        need(m&&!m->w&&!m->x);
+        std::memcpy(&words[i],reinterpret_cast<const void*>(at),4);
+    }
+    const auto thread=detail::readerThread(module.base,guardAddresses());
+    const auto *storage=cover(all,thread.block,8,false);
+    need(thread.tid==std::uint32_t(::getpid())&&storage&&storage->w&&!storage->x&&
+         detail::readerTlsMatches(layout,thread.tp,thread.block,words,thread.fields));
+    return thread;
 }
 std::uint32_t slotWord(const File &file,const Module &module,const std::vector<Map> &all,
                        const detail::BindingSite &site) {
@@ -245,7 +280,13 @@ template<class Pin>void boundSlots(const File &file,const Module &module,const s
 }
 
 bool Admission::current() const noexcept {
-    return activation_&&::getpid()==process_&&resident::processStart(process_)==start_&&activation_->directoryCurrent();
+#if defined(__arm__) && !defined(__thumb__) && defined(__ARM_PCS_VFP) && __BYTE_ORDER__==__ORDER_LITTLE_ENDIAN__
+    if(!activation_||::getpid()!=process_||::syscall(SYS_gettid)!=process_)return false;
+    return thread_.same(detail::readerThread(thread_.adapter,guardAddresses()))&&
+           resident::processStart(process_)==start_&&activation_->directoryCurrent();
+#else
+    return false;
+#endif
 }
 
 const Admission *admitBeforeMain(const resident::Activation &activation) noexcept {
@@ -273,6 +314,7 @@ const Admission *admitBeforeMain(const resident::Activation &activation) noexcep
         const auto adapterHash=adapterDigest.toHex();File adapter(info.dli_fname,adapterHash.constData());
         need(adapter.header.e_type==ET_DYN);const auto adapterModule=loaded(reinterpret_cast<std::uintptr_t>(info.dli_fbase));
         code(adapter,adapterModule,all);ownDynamicFlags(adapterModule,all);
+        const auto readerThread=verifyReaderStorage(adapter,adapterModule,all);
         std::array<Provider,std::size_t(detail::ProviderRole::Count)> supplied{};
         std::array<std::unique_ptr<File>,std::size_t(detail::ProviderRole::Count)> providerFiles{};
         for(std::size_t i=0;i<profile->symbolCount;++i) {
@@ -307,7 +349,8 @@ const Admission *admitBeforeMain(const resident::Activation &activation) noexcep
         main.stable();adapter.stable();
         need(!QCoreApplication::instance()&&activation.directoryCurrent());
         const auto process=::getpid();const auto start=resident::processStart(process);need(start!=0);
-        return new Admission(&activation,process,start);
+        need(readerThread.same(detail::readerThread(adapterModule.base,guardAddresses())));
+        return new Admission(&activation,process,start,readerThread);
     }catch(...){die();}
 #else
     (void)activation;

@@ -193,3 +193,21 @@ The no-argument host suite includes passive ELF32 table controls. The
 [evidence matrix](../../openspec/changes/qualify-rm1-logical-navigation/profile-evidence-matrix.md)
 separates optimized object inspection and live bindings in an isolated
 companion from the outstanding production and editor requirements.
+
+## Reader thread storage
+
+The RM1 adapter must retain its local symbol and string tables. Stripping
+them removes the names required for the seven Reader guard records. The
+check accepts only an eight-byte zero-initialized initial-exec block with
+one protected TPOFF32 word per record. The relative relocation prefix must
+cover only symbol-free relative entries. Packed relocations, external TLS
+and competing writes are outside this format and refuse admission.
+
+The exact file, loader module and block, main thread, resolved words and
+actual field addresses must agree. A subsequent call on another thread
+cannot inherit the admission. This check never clears guard state. The
+host fixture exercises passive metadata and address matching. The
+[physical trial](../../openspec/changes/qualify-rm1-logical-navigation/profile-evidence-matrix.md#reader-thread-storage-on-32910)
+used the same parser and address checks in a standalone ARM program.
+No stock adapter was built or loaded. Final startup and provider closure,
+current page authority and activation recovery remain open.

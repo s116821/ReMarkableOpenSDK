@@ -101,9 +101,17 @@ At the optional CRT checkpoint, all nine native gates remained open.
 - [x] Isolate the fixed null profile selector and update every build consumer.
 - [x] Verify retention of calls from both optimized objects and refusal before SDK setup.
 - [x] Compare ARM imports from the real startup sources with byte-matched kit providers and reconcile incompatible declarations.
-- [ ] Validate the change, obtain independent review and verify the research integration. Keep native qualification open.
+- [x] Validate the change, obtain independent review and verify [research integration #110](https://github.com/s116821/ReMarkableOpenSDK/pull/110). Keep native qualification open.
 
 ### Resolve the observed weak function declarations
 - [x] Restrict weak definitions to the 24 observed name, version and provider combinations with exact strong call sites.
 - [x] Cover altered roles, versions, bindings, site forms and ambiguous references while retaining existing refusal checks.
 - [x] Compare against the actual RM1 runtime in an isolated, non-installing program and record its limits.
+
+## Check actual RM1 Reader storage before opening a historical endpoint
+
+- [x] Join seven real guard definitions to initial-exec slots and two independent loader blocks in an isolated ARM companion. Separate that evidence from the stock editor.
+- [x] Check the authenticated artifact's TLS section, local symbols, original addends and protected slots.
+- [x] Require live correspondence before admission and retain the original thread and storage identity.
+- [x] Exercise the shared verifier on the isolated RM1 program and add hosted refusal coverage.
+- [ ] Review the resulting scope and integrate only into the RM1 research branch. Keep full native qualification open.

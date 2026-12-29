@@ -28,6 +28,18 @@ class Contract(unittest.TestCase):
             self.assertIn('PASS optional CRT versions 1 and 0',ran.stdout)
             self.assertIn('PASS 24 weak provider functions',ran.stdout)
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux ARM ELF metadata')
+    def test_reader_thread_storage(self):
+        with tempfile.TemporaryDirectory(prefix='rm1-reader-tls-') as work:
+            exe=Path(work)/'reader-tls'
+            built=self.run_command([os.environ.get('RSDK_HOST_CXX','c++'),'-std=c++17','-Wall','-Wextra','-Werror',
+                                    str(ROOT/'reader_tls_test.cpp'),'-o',str(exe)])
+            self.assertEqual(built.returncode,0,built.stderr)
+            ran=self.run_command([str(exe)])
+            self.assertEqual(ran.returncode,0,ran.stderr)
+            print(ran.stdout,end='')
+            self.assertIn('PASS synthetic Reader TLS metadata and live addresses',ran.stdout)
+
     @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux ELF/mmap mechanics')
     def test_typed_binding_mechanics(self):
         with tempfile.TemporaryDirectory(prefix='rm1-bindings-') as work:
@@ -63,7 +75,7 @@ class Contract(unittest.TestCase):
     def test_direct_constructor_is_inaccessible(self):
         with tempfile.TemporaryDirectory(prefix='rm1-seal-') as work:
             source=Path(work)/'forgery.cpp'
-            source.write_text('#include "admission.h"\nint main(){auto *a=new remarkable::rm1_observation::Admission(nullptr,1,1);(void)a;}\n')
+            source.write_text('#include "admission.h"\nint main(){auto *a=new remarkable::rm1_observation::Admission(nullptr,1,1,{});(void)a;}\n')
             ran=self.run_command([os.environ.get('RSDK_HOST_CXX','c++'),'-std=c++17','-fsyntax-only','-I',str(ROOT),str(source)])
             self.assertNotEqual(ran.returncode,0)
             self.assertIn('private',ran.stderr)

@@ -1,6 +1,7 @@
 #pragma once
 // Private RM1 metadata/range mechanics. Never issues or selects Admission.
 #include "profile.h"
+#include "reader_tls.h"
 #include <algorithm>
 #include <cstring>
 #include <elf.h>
@@ -47,6 +48,8 @@ class BindingImage {
     Elf32_Ehdr header_{};
     std::vector<Elf32_Shdr> sections_;
     std::size_t dynsym_=0,versym_=0;
+    std::uint32_t relAddress_=0,flags_=0,relativePrefix_=0;
+    bool packedRelocations_=false;
     std::vector<Elf32_Phdr> loads_;
     template<class T>T get(std::size_t at)const {
         bindingNeed(at<=bytes_.size()&&sizeof(T)<=bytes_.size()-at);
@@ -127,7 +130,7 @@ class BindingImage {
             s.sh_offset-p.p_offset==s.sh_addr-p.p_vaddr)++matches;
         bindingNeed(matches==1);
     }
-    void dynamicTables()const {
+    void dynamicTables() {
         std::vector<Elf32_Dyn> entries;unsigned dynamicCount=0;
         for(std::size_t i=0;i<header_.e_phnum;++i) {
             const auto p=get<Elf32_Phdr>(std::size_t(header_.e_phoff)+i*sizeof(Elf32_Phdr));
@@ -167,6 +170,9 @@ class BindingImage {
             tag(DT_STRTAB,true)==strings.sh_addr&&tag(DT_STRSZ,true)==strings.sh_size&&
             tag(DT_VERSYM,true)==sections_[versym_].sh_addr&&!tag(DT_RELA)&&!tag(DT_RELASZ));
         const auto rel=tag(DT_REL),relSize=tag(DT_RELSZ),plt=tag(DT_JMPREL),pltSize=tag(DT_PLTRELSZ);
+        relAddress_=rel;flags_=tag(DT_FLAGS);relativePrefix_=tag(DT_RELCOUNT);
+        for(const auto &d:entries)
+            if(d.d_tag==DT_RELR||d.d_tag==DT_RELRSZ||d.d_tag==DT_RELRENT)packedRelocations_=true;
         bindingNeed(bool(rel)==bool(relSize)&&bool(plt)==bool(pltSize)&&
             (!rel||tag(DT_RELENT,true)==sizeof(Elf32_Rel))&&(!plt||tag(DT_PLTREL,true)==DT_REL));
         unsigned relMatches=0,pltMatches=0,defMatches=0,needMatches=0;
@@ -297,6 +303,143 @@ public:
             result=get<Elf32_Word>(std::size_t(p.p_offset)+value-p.p_vaddr);++matches;
         }bindingNeed(matches==1);return result;
     }
+    // Decode the guard block from this artifact, independently of the layout
+    // chosen for any other build. No peer or profile supplies these offsets.
+    ReaderTls readerTls()const {
+        constexpr auto flags=DF_STATIC_TLS|DF_BIND_NOW;
+        bindingNeed(header_.e_type==ET_DYN&&(flags_&flags)==flags&&relAddress_&&!packedRelocations_);
+        Elf32_Phdr tls{},relro{};
+        for(std::size_t i=0;i<header_.e_phnum;++i) {
+            auto p=get<Elf32_Phdr>(header_.e_phoff+i*sizeof(Elf32_Phdr));
+            if(p.p_type==PT_TLS){bindingNeed(!tls.p_type);tls=p;}
+            if(p.p_type==PT_GNU_RELRO){bindingNeed(!relro.p_type);relro=p;}
+        }
+        bindingNeed(tls.p_flags==PF_R&&tls.p_memsz==8&&!tls.p_filesz&&tls.p_align==4&&
+                    tls.p_vaddr&&tls.p_vaddr%4==0&&tls.p_offset%4==0);
+        bindingNeed(relro.p_flags==PF_R&&relro.p_memsz&&relro.p_filesz==relro.p_memsz);
+        // A zero-initialized TLS template shares its file position with
+        // non-TLS data. Only the position and the mapping are meaningful.
+        readerDataRange(tls.p_vaddr,tls.p_offset,tls.p_memsz);
+        readerDataRange(relro.p_vaddr,relro.p_offset,relro.p_memsz);
+        const Elf32_Shdr *table=nullptr;
+        std::size_t block=0;
+        for(std::size_t i=0;i<sections_.size();++i) {
+            const auto &s=sections_[i];
+            bindingNeed(s.sh_type!=SHT_RELR||!s.sh_size);
+            if(s.sh_type==SHT_SYMTAB){bindingNeed(!table);table=&s;}
+            if(!(s.sh_flags&SHF_TLS))continue;
+            bindingNeed(i&&!block&&s.sh_type==SHT_NOBITS&&s.sh_flags==(SHF_TLS|SHF_ALLOC|SHF_WRITE)&&
+                        s.sh_size==8&&s.sh_addralign==4&&s.sh_addr==tls.p_vaddr&&s.sh_offset==tls.p_offset);
+            block=i;
+        }
+        bindingNeed(block&&table);
+        ReaderTls layout{};
+        layout.offsets=readerOffsets(*table,block);
+        for(const auto &s:sections_)if(s.sh_type==SHT_REL) {
+            bindingNeed(s.sh_link==dynsym_&&s.sh_entsize==sizeof(Elf32_Rel)&&
+                        s.sh_size%sizeof(Elf32_Rel)==0&&s.sh_size<=4*1024*1024);
+            const bool ordinary=s.sh_addr==relAddress_;
+            if(ordinary)bindingNeed(!s.sh_info&&relativePrefix_<=s.sh_size/sizeof(Elf32_Rel));
+            for(std::size_t at=0;at<s.sh_size;at+=sizeof(Elf32_Rel)) {
+                const auto r=entry<Elf32_Rel>(s,at);
+                const auto t=ELF32_R_TYPE(r.r_info);
+                bindingNeed(r.r_offset&&r.r_offset%4==0);
+                if(ordinary&&at/sizeof(Elf32_Rel)<relativePrefix_)
+                    bindingNeed(t==R_ARM_RELATIVE&&!ELF32_R_SYM(r.r_info));
+                if(t!=R_ARM_TLS_TPOFF32) {
+                    bindingNeed(t==R_ARM_ABS32||t==R_ARM_GLOB_DAT||t==R_ARM_JUMP_SLOT||t==R_ARM_RELATIVE);
+                    continue;
+                }
+                bindingNeed(!ELF32_R_SYM(r.r_info)&&ordinary);
+                const auto original=fileWord(r.r_offset);
+                const auto it=std::find(layout.offsets.begin(),layout.offsets.end(),original);
+                bindingNeed(it!=layout.offsets.end());
+                auto &place=layout.places[it-layout.offsets.begin()];
+                bindingNeed(!place&&r.r_offset>=relro.p_vaddr&&relro.p_memsz>=4&&
+                            r.r_offset-relro.p_vaddr<=relro.p_memsz-4);
+                readerSlotSection(r.r_offset,relro);
+                place=r.r_offset;
+            }
+        }
+        for(auto place:layout.places)bindingNeed(place);
+        // A different relocation, including a PLT entry, cannot own the word too.
+        relocations([&](const Elf32_Rel &r,std::size_t,const std::string &){
+            if(ELF32_R_TYPE(r.r_info)!=R_ARM_TLS_TPOFF32)
+                for(auto place:layout.places)bindingNeed(place!=r.r_offset);
+        });
+        return layout;
+    }
+private:
+    void readerDataRange(std::uint32_t at,std::uint32_t offset,std::uint32_t n)const {
+        std::uint32_t end=0;unsigned matches=0;
+        bindingNeed(add32(at,n,end));
+        for(const auto &p:loads_) {
+            std::uint32_t limit=0,backed=0,original=0;
+            bindingNeed(add32(p.p_vaddr,p.p_memsz,limit));
+            if(end<=p.p_vaddr||limit<=at)continue;
+            bindingNeed(p.p_flags==(PF_R|PF_W)&&at>=p.p_vaddr&&add32(p.p_vaddr,p.p_filesz,backed)&&
+                        end<=backed&&add32(p.p_offset,at-p.p_vaddr,original)&&original==offset);
+            ++matches;
+        }
+        bindingNeed(matches==1);
+    }
+    void readerSlotSection(std::uint32_t at,const Elf32_Phdr &relro)const {
+        unsigned hits=0;
+        for(const auto &s:sections_) {
+            if(!(s.sh_flags&SHF_ALLOC)||!s.sh_size)continue;
+            std::uint32_t end=0,offset=0;
+            bindingNeed(add32(s.sh_addr,s.sh_size,end));
+            if(end<=at||s.sh_addr>=at+4)continue;
+            bindingNeed(s.sh_type==SHT_PROGBITS&&s.sh_flags==(SHF_ALLOC|SHF_WRITE)&&
+                        s.sh_addr<=at&&at+4<=end&&add32(s.sh_offset,at-s.sh_addr,offset)&&
+                        offset==relro.p_offset+(at-relro.p_vaddr));
+            allocatedTable(s);++hits;
+        }
+        bindingNeed(hits==1);
+    }
+    ReaderTlsWords readerOffsets(const Elf32_Shdr &table,std::size_t block)const {
+        bindingNeed(!table.sh_flags&&table.sh_link<sections_.size()&&table.sh_entsize==sizeof(Elf32_Sym)&&
+                    table.sh_size%sizeof(Elf32_Sym)==0&&table.sh_size<=4*1024*1024&&
+                    table.sh_info&&table.sh_info<=table.sh_size/sizeof(Elf32_Sym));
+        const auto &strings=sections_[table.sh_link];
+        bindingNeed(strings.sh_type==SHT_STRTAB&&!strings.sh_flags);
+        const Elf32_Sym zero{};
+        const auto first=entry<Elf32_Sym>(table,0);
+        bindingNeed(std::memcmp(&first,&zero,sizeof zero)==0&&string(table.sh_link,0).empty());
+        const auto &dyn=sections_[dynsym_];
+        for(std::size_t i=0;i<dyn.sh_size/sizeof(Elf32_Sym);++i) {
+            auto sym=symbol(i);
+            bindingNeed(ELF32_ST_TYPE(sym.st_info)!=STT_TLS&&sym.st_shndx!=block&&
+                        readerRecord(string(dyn.sh_link,sym.st_name).c_str())==7);
+        }
+        ReaderTlsWords offsets{};unsigned records=0,occupied=0;
+        for(std::size_t i=1;i<table.sh_size/sizeof(Elf32_Sym);++i) {
+            const auto s=entry<Elf32_Sym>(table,i*sizeof(Elf32_Sym));
+            const auto type=ELF32_ST_TYPE(s.st_info);
+            const auto name=string(table.sh_link,s.st_name);
+            const unsigned role=readerRecord(name.c_str());
+            if(type!=STT_TLS&&role==7) {
+                if(s.st_shndx==block)bindingNeed(type==STT_SECTION&&name.empty()&&s.st_size==0);
+                continue;
+            }
+            bindingNeed(i&&i<table.sh_info&&s.st_info==ELF32_ST_INFO(STB_LOCAL,STT_TLS)&&
+                        s.st_other==STV_DEFAULT&&s.st_shndx==block&&s.st_value<8);
+            if(role==7) {
+                bindingNeed(!s.st_size&&(name=="$d"||(name=="_TLS_MODULE_BASE_"&&!s.st_value)));
+                continue;
+            }
+            bindingNeed(!(records&(1u<<role))&&s.st_size==recordBytes(role)&&s.st_value<=8-s.st_size);
+            for(unsigned j=0;j<s.st_size;++j) {
+                const auto mask=1u<<(s.st_value+j);
+                bindingNeed(!(occupied&mask));occupied|=mask;
+            }
+            records|=1u<<role;
+            offsets[role]=s.st_value;
+        }
+        bindingNeed(records==127&&occupied==255);
+        return offsets;
+    }
+public:
     void sites(const SymbolPin &pin,Consumer consumer)const {
         bindingNeed(pin.sites&&pin.siteCount);
         const auto *requiredFile=weakProviderFile(pin);
